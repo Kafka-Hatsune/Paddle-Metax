@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 
+#include "paddle/cinn/runtime/cuda/cooperative_launch.h"
 #include "paddle/phi/backends/device_ext.h"
 
 namespace paddle {
@@ -78,6 +79,25 @@ C_Status MetaxLaunchKernel(void* dev_ptr,
                                 (CUstream)stream,
                                 args,
                                 nullptr);
+  if (err != CUDA_SUCCESS) return C_Status::C_FAILED;
+  return C_Status::C_SUCCESS;
+}
+
+C_Status MetaxLaunchCooperativeKernel(void* dev_ptr,
+                                      void* func_ptr,
+                                      void** args,
+                                      int num_args,
+                                      int gx,
+                                      int gy,
+                                      int gz,
+                                      int bx,
+                                      int by,
+                                      int bz,
+                                      int shm,
+                                      void* stream) {
+  if (num_args < 0 || (num_args && !args)) return C_Status::C_FAILED;
+  CUresult err = ::cinn::runtime::cuda::LaunchCooperativeKernel(
+      (CUfunction)func_ptr, gx, gy, gz, bx, by, bz, shm, (CUstream)stream, args);
   if (err != CUDA_SUCCESS) return C_Status::C_FAILED;
   return C_Status::C_SUCCESS;
 }

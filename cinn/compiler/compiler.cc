@@ -39,6 +39,7 @@ namespace metax {
 // ============================================================
 static const char* kMacaRuntimeSource = R"MACA_SOURCE(
 #pragma once
+#include <cooperative_groups.h>
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
 
@@ -781,6 +782,7 @@ __device__ inline argidx_fp32_i64 cinn_discrete_reduce_min_argidx_fp32_i64(
 }
 
 #define CINN_GRID_REDUCE_IMPL(REDUCE_TYPE, init_value, DTYPE)               \
+  cooperative_groups::this_grid().sync();                                 \
   DTYPE tmp_val = init_value;                                               \
   for (int y = 0; y < gridDim.y; y++) {                                     \
     tmp_val =                                                               \

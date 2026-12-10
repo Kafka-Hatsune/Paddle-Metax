@@ -1,0 +1,676 @@
+diff --git a/paddle/cinn/backends/codegen_cuda_host.h b/paddle/cinn/backends/codegen_cuda_host.h
+index 3594c7d..4a59126 100644
+--- a/paddle/cinn/backends/codegen_cuda_host.h
++++ b/paddle/cinn/backends/codegen_cuda_host.h
+@@ -65,7 +65,9 @@ class CodeGenGpuHost : public CodeGenHost {
+           }
+         },
+         [&](common::CustomDeviceArch) {
+-          if (op->name == runtime::intrinsic::call_custom_device_kernel) {
++          if (op->name == runtime::intrinsic::call_custom_device_kernel ||
++              op->name ==
++                  runtime::intrinsic::call_custom_device_cooperative_kernel) {
+             return LowerGPUKernelCall(op);
+           } else {
+             return CodeGenHost::Visit(op);
+diff --git a/paddle/cinn/backends/codegen_device_util.cc b/paddle/cinn/backends/codegen_device_util.cc
+index f458ab3..325ae14 100644
+--- a/paddle/cinn/backends/codegen_device_util.cc
++++ b/paddle/cinn/backends/codegen_device_util.cc
+@@ -290,7 +290,10 @@ void detail::CollectBucketStrategyHostFunctionVisitor::ProcessLoweredFunc(
+         call_kernel = runtime::intrinsic::call_sycl_kernel;
+       },
+       [&](common::CustomDeviceArch) {
+-        call_kernel = runtime::intrinsic::call_custom_device_kernel;
++        call_kernel =
++            RequiresCooperativeLaunch(func)
++                ? runtime::intrinsic::call_custom_device_cooperative_kernel
++                : runtime::intrinsic::call_custom_device_kernel;
+       });
+   // TODO(Dmovic): use new ir when backend update done.
+   // Author(liujinnan): Copy args instead of use func args directly in host
+diff --git a/paddle/cinn/backends/codegen_device_util.h b/paddle/cinn/backends/codegen_device_util.h
+index c9e8931..19df94f 100644
+--- a/paddle/cinn/backends/codegen_device_util.h
++++ b/paddle/cinn/backends/codegen_device_util.h
+@@ -63,6 +63,8 @@ ir::Module CreateSwitchWithBroadcastConditionModule(
+     const std::string& wrapper_func_name,
+     const std::unordered_map<int, ir::Var>& symbolic_shape_var_index);
+ 
++bool RequiresCooperativeLaunch(const ir::LoweredFunc& func);
++
+ namespace detail {
+ 
+ struct CollectHostFunctionVisitor : public ir::IRMutator<> {
+@@ -177,7 +179,10 @@ struct CollectHostFunctionVisitor : public ir::IRMutator<> {
+                          common::X86Arch,
+                          common::ARMArch>) { CINN_NOT_IMPLEMENTED; },
+         [&](common::CustomDeviceArch) {
+-          call_kernel = runtime::intrinsic::call_custom_device_kernel;
++          call_kernel =
++              RequiresCooperativeLaunch(ir::LoweredFunc(func))
++                  ? runtime::intrinsic::call_custom_device_cooperative_kernel
++                  : runtime::intrinsic::call_custom_device_kernel;
+         },
+         [&](common::NVGPUArch) {
+           call_kernel = runtime::intrinsic::call_cuda_kernel;
+diff --git a/paddle/cinn/ir/group_schedule/config/group_tile_config.cc b/paddle/cinn/ir/group_schedule/config/group_tile_config.cc
+index 2a944e0..d56bc2d 100644
+--- a/paddle/cinn/ir/group_schedule/config/group_tile_config.cc
++++ b/paddle/cinn/ir/group_schedule/config/group_tile_config.cc
+@@ -799,8 +799,10 @@ std::pair<int64_t, int64_t> FindBestReduceBlockThreadNum(
+     if (factor > rd_thread_num) break;
+     int64_t new_rd_thread_num = rd_thread_num / factor;
+ #ifdef CINN_WITH_CUSTOM_DEVICE
+-    int64_t avail_blocks_per_sm =
+-        max_threads_per_sm / (sp_thread_num * new_rd_thread_num);
++    // Register/shared-memory usage is unknown until compilation. One block
++    // per SM is a conservative cooperative-residency budget, independent of
++    // the smaller thread-count candidates considered in this loop.
++    int64_t avail_blocks_per_sm = 1;
+ #else
+     int64_t avail_blocks_per_sm = 1024 / (sp_thread_num * new_rd_thread_num);
+ #endif
+@@ -910,7 +912,14 @@ TileConfigMap BuildPureStaticShapeConfig(
+   //      blocks (rd_block * sp_block) doesn't exceed the SM count.
+   //   2) Do not allocate too many reduce blocks when reduce_numel is small.
+   int64_t rd_block_num = 1;
+-  if (base_info->can_apply_grid_reduce) {
++  bool can_apply_grid_reduce = base_info->can_apply_grid_reduce;
++#ifdef CINN_WITH_CUSTOM_DEVICE
++  // A partial spatial tile predicates the grid-reduce call on threadIdx.
++  // Every thread must reach its collective barrier, so keep these shapes
++  // on the block-reduction path until the barrier can be hoisted safely.
++  can_apply_grid_reduce &= base_info->spatial_numel % sp_thread_num == 0;
++#endif
++  if (can_apply_grid_reduce) {
+     int64_t sp_block_num = std::max(spatial_numel, int64_t(1));
+     std::pair<int64_t, int64_t> res =
+         FindBestReduceBlockThreadNum(reduce_numel,
+@@ -981,17 +990,10 @@ TileConfigMap BuildStaticSpatialConfig(
+ 
+ #ifdef CINN_WITH_CUSTOM_DEVICE
+     int small_warp_num = std::max(1, max_warp_cnt / 4);
+-    int max_thr_per_sm = target.get_max_threads_per_sm();
+-    int est_thr_per_block = small_warp_num * warp_size;
+-    int blocks_per_sm = (max_thr_per_sm > 0 && est_thr_per_block > 0)
+-                            ? max_thr_per_sm / est_thr_per_block
+-                            : 1;
+-    int hw_max_bps = target.get_max_blocks_per_sm();
+-    if (hw_max_bps > 0) blocks_per_sm = std::min(blocks_per_sm, hw_max_bps);
+-    blocks_per_sm = std::max(1, blocks_per_sm);
+-    rd_block_num = std::max(int64_t(1),
+-                            FloorPow2(static_cast<int64_t>(sm_count) *
+-                                      blocks_per_sm / sp_block_num));
++    // Use the same one-block-per-SM cooperative budget as the static path.
++    // The previous estimate used small_warp_num although the grid-reduction
++    // bucket below launches max_warp_num threads, overestimating residency.
++    // rd_block_num <= 1 selects the existing block-reduction fallback.
+ 
+     collector({1, kMaxNumel, 1, medium_bucket_threshold},
+               {small_warp_num,
+@@ -1058,19 +1060,12 @@ TileConfigMap BuildStaticSpatialConfig(
+     int64_t sp_block_num =
+         std::max(CeilDiv(spatial_numel, warp_size), int64_t(1));
+     int spatial_warp_num = std::max(1, max_warp_cnt / 2);
+-    int max_thr_per_sm = target.get_max_threads_per_sm();
+-    int est_thr_per_block = spatial_warp_num * warp_size;
+-    int blocks_per_sm = (max_thr_per_sm > 0 && est_thr_per_block > 0)
+-                            ? max_thr_per_sm / est_thr_per_block
+-                            : 1;
+-    int hw_max_bps = target.get_max_blocks_per_sm();
+-    if (hw_max_bps > 0) blocks_per_sm = std::min(blocks_per_sm, hw_max_bps);
+-    blocks_per_sm = std::max(1, blocks_per_sm);
+-    int64_t rd_block_num = std::max(int64_t(1),
+-                                    FloorPow2(static_cast<int64_t>(sm_count) *
+-                                              blocks_per_sm / sp_block_num));
++    int64_t rd_block_num = FloorPow2(sm_count / sp_block_num);
+ 
+-    if (rd_block_num > 1 && base_info->can_apply_grid_reduce) {
++    // Tail lanes skip the generated reduction call, including its barrier.
++    const bool uniform_spatial_blocks = spatial_numel % warp_size == 0;
++    if (rd_block_num > 1 && base_info->can_apply_grid_reduce &&
++        uniform_spatial_blocks) {
+       int64_t rd_threshold =
+           rd_block_num * min_loops * (spatial_warp_num * warp_size);
+       collector({1, kMaxNumel, 1, rd_threshold},
+diff --git a/paddle/cinn/runtime/cuda/cooperative_launch.h b/paddle/cinn/runtime/cuda/cooperative_launch.h
+new file mode 100644
+index 0000000..e5875f4
+--- /dev/null
++++ b/paddle/cinn/runtime/cuda/cooperative_launch.h
+@@ -0,0 +1,83 @@
++// Copyright (c) 2026 PaddlePaddle Authors. All Rights Reserved.
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++#pragma once
++
++#include <cuda.h>
++
++#include <cstdint>
++
++namespace cinn::runtime::cuda {
++namespace detail {
++// Compare before multiplying so invalid or overflowing dimensions are rejected.
++inline bool GridFits(int x, int y, int z, uint64_t limit) {
++  return x > 0 && y > 0 && z > 0 && static_cast<uint64_t>(x) <= limit &&
++         static_cast<uint64_t>(y) <= limit / x &&
++         static_cast<uint64_t>(z) <= limit / (static_cast<uint64_t>(x) * y);
++}
++}  // namespace detail
++
++// Shared by the CUDA host intrinsic and CUDA-compatible custom-device plugins.
++// Keep this driver-only: plugins compile it against their own SDK/bridge without
++// linking the CUDA CINN runtime or its cuBLAS/cuDNN dependencies.
++inline CUresult LaunchCooperativeKernel(CUfunction function,
++                                        int gx,
++                                        int gy,
++                                        int gz,
++                                        int bx,
++                                        int by,
++                                        int bz,
++                                        int shared_memory_bytes,
++                                        CUstream stream,
++                                        void** args) {
++  if (!function || shared_memory_bytes < 0 || gx <= 0 || gy <= 0 || gz <= 0)
++    return CUDA_ERROR_INVALID_VALUE;
++
++  CUdevice device;
++  CUresult status = cuCtxGetDevice(&device);
++  if (status != CUDA_SUCCESS) return status;
++  int max_threads = 0;
++  status = cuDeviceGetAttribute(
++      &max_threads, CU_DEVICE_ATTRIBUTE_MAX_THREADS_PER_BLOCK, device);
++  if (status != CUDA_SUCCESS) return status;
++  if (max_threads <= 0 || !detail::GridFits(bx, by, bz, max_threads))
++    return CUDA_ERROR_INVALID_VALUE;
++
++  int sm_count = 0;
++  status = cuDeviceGetAttribute(
++      &sm_count, CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT, device);
++  if (status != CUDA_SUCCESS) return status;
++  int active_blocks = 0;
++  status = cuOccupancyMaxActiveBlocksPerMultiprocessor(
++      &active_blocks, function, bx * by * bz, shared_memory_bytes);
++  if (status != CUDA_SUCCESS) return status;
++  const uint64_t limit = (sm_count > 0 && active_blocks > 0)
++                             ? static_cast<uint64_t>(sm_count) * active_blocks
++                             : 0;
++  if (!detail::GridFits(gx, gy, gz, limit))
++    return CUDA_ERROR_COOPERATIVE_LAUNCH_TOO_LARGE;
++
++  // Never fall back to ordinary launch: this kernel may contain grid barriers.
++  return cuLaunchCooperativeKernel(function,
++                                   gx,
++                                   gy,
++                                   gz,
++                                   bx,
++                                   by,
++                                   bz,
++                                   shared_memory_bytes,
++                                   stream,
++                                   args);
++}
++}  // namespace cinn::runtime::cuda
+diff --git a/paddle/cinn/runtime/cuda/cuda_util.cc b/paddle/cinn/runtime/cuda/cuda_util.cc
+index 6525f9e..e06c367 100644
+--- a/paddle/cinn/runtime/cuda/cuda_util.cc
++++ b/paddle/cinn/runtime/cuda/cuda_util.cc
+@@ -31,6 +31,7 @@
+ #include "paddle/cinn/backends/cuda_util.h"
+ #include "paddle/cinn/backends/extern_func_jit_register.h"
+ #include "paddle/cinn/common/target.h"
++#include "paddle/cinn/runtime/cuda/cooperative_launch.h"
+ #include "paddle/cinn/runtime/cuda/cublas_util.h"
+ #include "paddle/cinn/runtime/flags.h"
+ #include "paddle/cinn/utils/profiler.h"
+@@ -187,16 +188,16 @@ void cinn_call_cuda_cooperative_kernel(void *kernel_fn,
+     cinn::utils::RecordEvent record_run("cuLaunchCooperativeKernel",
+                                         cinn::utils::EventType::kInstruction);
+     CUDA_DRIVER_CALL(
+-        cuLaunchCooperativeKernel(static_cast<CUfunction>(kernel_fn),
+-                                  grid_x,
+-                                  grid_y,
+-                                  grid_z,
+-                                  block_x,
+-                                  block_y,
+-                                  block_z,
+-                                  shared_memory_bytes,
+-                                  static_cast<CUstream>(stream),
+-                                  kernel_args.data()))
++        LaunchCooperativeKernel(static_cast<CUfunction>(kernel_fn),
++                                grid_x,
++                                grid_y,
++                                grid_z,
++                                block_x,
++                                block_y,
++                                block_z,
++                                shared_memory_bytes,
++                                static_cast<CUstream>(stream),
++                                kernel_args.data()))
+   }
+ }
+ }
+diff --git a/paddle/cinn/runtime/custom_device/custom_device_backend_api.cc b/paddle/cinn/runtime/custom_device/custom_device_backend_api.cc
+index 0421f9d..d9fd7be 100644
+--- a/paddle/cinn/runtime/custom_device/custom_device_backend_api.cc
++++ b/paddle/cinn/runtime/custom_device/custom_device_backend_api.cc
+@@ -15,6 +15,7 @@
+ // paddle/cinn/runtime/custom_device/custom_device_backend_api.cc
+ 
+ #include "paddle/cinn/runtime/custom_device/custom_device_backend_api.h"
++#include <cstddef>
+ #include <mutex>
+ #include <unordered_map>
+ #include "glog/logging.h"
+@@ -141,26 +142,108 @@ class DefaultRuntimeStrategy : public CustomRuntimeStrategy {
+                     int block_z,
+                     int shared_mem,
+                     void* stream) override {
+-    if (cif_ && cif_->launch_kernel) {
+-      // Dispatch to the vendor-provided C ABI entry point.
+-      cif_->launch_kernel(cif_->dev_ptr,
+-                          func_ptr,
+-                          args,
+-                          num_args,
+-                          grid_x,
+-                          grid_y,
+-                          grid_z,
+-                          block_x,
+-                          block_y,
+-                          block_z,
+-                          shared_mem,
+-                          stream);
+-      return;
+-    }
+-    LOG(ERROR) << "launch_kernel interface not implemented by vendor.";
++    PADDLE_ENFORCE_EQ(cif_ && cif_->launch_kernel,
++                      true,
++                      phi::errors::Unavailable(
++                          "Custom device launch_kernel is not implemented."));
++    C_Status status = cif_->launch_kernel(cif_->dev_ptr,
++                                          func_ptr,
++                                          args,
++                                          num_args,
++                                          grid_x,
++                                          grid_y,
++                                          grid_z,
++                                          block_x,
++                                          block_y,
++                                          block_z,
++                                          shared_mem,
++                                          stream);
++    CheckLaunchStatus(status,
++                      func_name,
++                      grid_x,
++                      grid_y,
++                      grid_z,
++                      block_x,
++                      block_y,
++                      block_z,
++                      shared_mem);
++  }
++
++  void LaunchCooperativeKernel(void* func_ptr,
++                               const std::string& func_name,
++                               void** args,
++                               int num_args,
++                               int grid_x,
++                               int grid_y,
++                               int grid_z,
++                               int block_x,
++                               int block_y,
++                               int block_z,
++                               int shared_mem,
++                               void* stream) override {
++    PADDLE_ENFORCE_EQ(
++        HasCooperativeInterface(),
++        true,
++        phi::errors::Unavailable(
++            "Custom device cooperative launch is not implemented "
++            "by this plugin ABI. Recompile without grid reduce."));
++    C_Status status = cif_->launch_cooperative_kernel(cif_->dev_ptr,
++                                                      func_ptr,
++                                                      args,
++                                                      num_args,
++                                                      grid_x,
++                                                      grid_y,
++                                                      grid_z,
++                                                      block_x,
++                                                      block_y,
++                                                      block_z,
++                                                      shared_mem,
++                                                      stream);
++    CheckLaunchStatus(status,
++                      func_name,
++                      grid_x,
++                      grid_y,
++                      grid_z,
++                      block_x,
++                      block_y,
++                      block_z,
++                      shared_mem);
+   }
+ 
+  private:
++  bool HasCooperativeInterface() const {
++    return cif_ &&
++           cif_->size >= offsetof(C_CinnInterface, launch_cooperative_kernel) +
++                             sizeof(cif_->launch_cooperative_kernel) &&
++           cif_->launch_cooperative_kernel;
++  }
++
++  static void CheckLaunchStatus(C_Status status,
++                                const std::string& name,
++                                int gx,
++                                int gy,
++                                int gz,
++                                int bx,
++                                int by,
++                                int bz,
++                                int shared_mem) {
++    PADDLE_ENFORCE_EQ(status,
++                      C_SUCCESS,
++                      phi::errors::External(
++                          "Custom device kernel %s failed: status=%d, "
++                          "grid=(%d,%d,%d), block=(%d,%d,%d), shared_mem=%d. "
++                          "See the vendor runtime error for details.",
++                          name,
++                          status,
++                          gx,
++                          gy,
++                          gz,
++                          bx,
++                          by,
++                          bz,
++                          shared_mem));
++  }
++
+   C_CinnInterface* cif_;
+ };
+ 
+diff --git a/paddle/cinn/runtime/custom_device/custom_device_backend_api.h b/paddle/cinn/runtime/custom_device/custom_device_backend_api.h
+index 1eeba2d..dbb6910 100644
+--- a/paddle/cinn/runtime/custom_device/custom_device_backend_api.h
++++ b/paddle/cinn/runtime/custom_device/custom_device_backend_api.h
+@@ -21,6 +21,7 @@
+ #include <vector>
+ 
+ #include "paddle/cinn/runtime/backend_api.h"
++#include "paddle/common/enforce.h"
+ #include "paddle/phi/backends/device_ext.h"
+ #include "paddle/phi/common/place.h"
+ 
+@@ -67,6 +68,23 @@ class CustomRuntimeStrategy {
+                             int block_z,
+                             int shared_mem,
+                             void* stream) = 0;
++
++  // Optional for existing runtime strategies, just like the C ABI extension.
++  virtual void LaunchCooperativeKernel(void* func_ptr,
++                                       const std::string& func_name,
++                                       void** args,
++                                       int num_args,
++                                       int grid_x,
++                                       int grid_y,
++                                       int grid_z,
++                                       int block_x,
++                                       int block_y,
++                                       int block_z,
++                                       int shared_mem,
++                                       void* stream) {
++    PADDLE_THROW(::common::errors::Unimplemented(
++        "Custom device runtime does not implement cooperative launch."));
++  }
+ };
+ 
+ // Compilation Optimization Interface: Responsible for vendor-specific
+diff --git a/paddle/cinn/runtime/custom_device/custom_device_intrinsics.cc b/paddle/cinn/runtime/custom_device/custom_device_intrinsics.cc
+index a63f962..714eb4b 100755
+--- a/paddle/cinn/runtime/custom_device/custom_device_intrinsics.cc
++++ b/paddle/cinn/runtime/custom_device/custom_device_intrinsics.cc
+@@ -51,6 +51,24 @@ void ForceRegisterCinnCustomDeviceHostAPI() {
+       .template AddInputType<void *>()
+       .End();
+ 
++  using cinn::runtime::custom_device::
++      cinn_call_custom_device_cooperative_kernel;
++  REGISTER_EXTERN_FUNC_HELPER(cinn_call_custom_device_cooperative_kernel,
++                              cinn::common::DefaultHostTarget())
++      .template SetRetType<void>()
++      .template AddInputType<void *>()
++      .template AddInputType<void *>()
++      .template AddInputType(cinn::common::type_of<int>())
++      .template AddInputType(cinn::common::type_of<int>())
++      .template AddInputType(cinn::common::type_of<int>())
++      .template AddInputType(cinn::common::type_of<int>())
++      .template AddInputType(cinn::common::type_of<int>())
++      .template AddInputType(cinn::common::type_of<int>())
++      .template AddInputType(cinn::common::type_of<int>())
++      .template AddInputType(cinn::common::type_of<int>())
++      .template AddInputType<void *>()
++      .End();
++
+   using cinn::runtime::custom_device::infer_shape_set_value;
+   REGISTER_EXTERN_FUNC_HELPER(infer_shape_set_value,
+                               cinn::common::DefaultHostTarget())
+diff --git a/paddle/cinn/runtime/custom_device/custom_device_util.cc b/paddle/cinn/runtime/custom_device/custom_device_util.cc
+index e23b192..ad64a23 100755
+--- a/paddle/cinn/runtime/custom_device/custom_device_util.cc
++++ b/paddle/cinn/runtime/custom_device/custom_device_util.cc
+@@ -22,17 +22,19 @@ namespace cinn {
+ namespace runtime {
+ namespace custom_device {
+ 
+-void cinn_call_custom_device_kernel(void *kernel_fn,
+-                                    void *v_args,
+-                                    int num_args,
+-                                    int grid_x,
+-                                    int grid_y,
+-                                    int grid_z,
+-                                    int block_x,
+-                                    int block_y,
+-                                    int block_z,
+-                                    int shared_memory_bytes,
+-                                    void *stream) {
++namespace {
++void CallCustomDeviceKernelImpl(void *kernel_fn,
++                                void *v_args,
++                                int num_args,
++                                int grid_x,
++                                int grid_y,
++                                int grid_z,
++                                int block_x,
++                                int block_y,
++                                int block_z,
++                                int shared_memory_bytes,
++                                void *stream,
++                                bool cooperative) {
+   auto dev_types = phi::DeviceManager::GetAllCustomDeviceTypes();
+   PADDLE_ENFORCE_EQ(dev_types.empty(),
+                     false,
+@@ -47,7 +49,8 @@ void cinn_call_custom_device_kernel(void *kernel_fn,
+ 
+   VLOG(3) << "Launching kernel on " << dev_type << ":" << device_id << " Grid("
+           << grid_x << "," << grid_y << "," << grid_z << ")"
+-          << " Block(" << block_x << "," << block_y << "," << block_z << ")";
++          << " cooperative=" << cooperative << " Block(" << block_x << ","
++          << block_y << "," << block_z << ")";
+ 
+   std::vector<void *> kernel_args;
+   kernel_args.reserve(num_args);
+@@ -71,21 +74,88 @@ void cinn_call_custom_device_kernel(void *kernel_fn,
+     cinn::utils::RecordEvent record_run("plugin_launch_kernel",
+                                         cinn::utils::EventType::kInstruction);
+ 
+-    runtime_strategy->LaunchKernel(kernel_fn,
+-                                   "",  // func_name
+-                                   kernel_args.data(),
+-                                   num_args,
+-                                   grid_x,
+-                                   grid_y,
+-                                   grid_z,
+-                                   block_x,
+-                                   block_y,
+-                                   block_z,
+-                                   shared_memory_bytes,
+-                                   stream);
++    if (cooperative) {
++      runtime_strategy->LaunchCooperativeKernel(kernel_fn,
++                                                "",  // func_name
++                                                kernel_args.data(),
++                                                num_args,
++                                                grid_x,
++                                                grid_y,
++                                                grid_z,
++                                                block_x,
++                                                block_y,
++                                                block_z,
++                                                shared_memory_bytes,
++                                                stream);
++    } else {
++      runtime_strategy->LaunchKernel(kernel_fn,
++                                     "",  // func_name
++                                     kernel_args.data(),
++                                     num_args,
++                                     grid_x,
++                                     grid_y,
++                                     grid_z,
++                                     block_x,
++                                     block_y,
++                                     block_z,
++                                     shared_memory_bytes,
++                                     stream);
++    }
+   }
+ }
+ 
++}  // namespace
++
++void cinn_call_custom_device_kernel(void *kernel_fn,
++                                    void *v_args,
++                                    int num_args,
++                                    int grid_x,
++                                    int grid_y,
++                                    int grid_z,
++                                    int block_x,
++                                    int block_y,
++                                    int block_z,
++                                    int shared_memory_bytes,
++                                    void *stream) {
++  CallCustomDeviceKernelImpl(kernel_fn,
++                             v_args,
++                             num_args,
++                             grid_x,
++                             grid_y,
++                             grid_z,
++                             block_x,
++                             block_y,
++                             block_z,
++                             shared_memory_bytes,
++                             stream,
++                             false);
++}
++
++void cinn_call_custom_device_cooperative_kernel(void *kernel_fn,
++                                                void *v_args,
++                                                int num_args,
++                                                int grid_x,
++                                                int grid_y,
++                                                int grid_z,
++                                                int block_x,
++                                                int block_y,
++                                                int block_z,
++                                                int shared_memory_bytes,
++                                                void *stream) {
++  CallCustomDeviceKernelImpl(kernel_fn,
++                             v_args,
++                             num_args,
++                             grid_x,
++                             grid_y,
++                             grid_z,
++                             block_x,
++                             block_y,
++                             block_z,
++                             shared_memory_bytes,
++                             stream,
++                             true);
++}
++
+ void infer_shape_set_value(int row, int col, int64_t value, int64_t **v) {
+   v[row][col] = value;
+ }
+diff --git a/paddle/cinn/runtime/custom_device/custom_device_util.h b/paddle/cinn/runtime/custom_device/custom_device_util.h
+index fb9c9b7..26489a2 100644
+--- a/paddle/cinn/runtime/custom_device/custom_device_util.h
++++ b/paddle/cinn/runtime/custom_device/custom_device_util.h
+@@ -36,6 +36,18 @@ void cinn_call_custom_device_kernel(void *kernel_fn,
+                                     int shared_memory_bytes,
+                                     void *stream);
+ 
++void cinn_call_custom_device_cooperative_kernel(void *kernel_fn,
++                                                void *v_args,
++                                                int num_args,
++                                                int grid_x,
++                                                int grid_y,
++                                                int grid_z,
++                                                int block_x,
++                                                int block_y,
++                                                int block_z,
++                                                int shared_memory_bytes,
++                                                void *stream);
++
+ /**
+  * @brief A host-side helper function used for dynamic shape inference.
+  */
+diff --git a/paddle/cinn/runtime/intrinsic.h b/paddle/cinn/runtime/intrinsic.h
+index 44bc5e8..f4c7fcc 100644
+--- a/paddle/cinn/runtime/intrinsic.h
++++ b/paddle/cinn/runtime/intrinsic.h
+@@ -108,6 +108,8 @@ static const char* call_cuda_cooperative_kernel =
+     "cinn_call_cuda_cooperative_kernel";
+ 
+ static const char* call_custom_device_kernel = "cinn_call_custom_device_kernel";
++static const char* call_custom_device_cooperative_kernel =
++    "cinn_call_custom_device_cooperative_kernel";
+ 
+ static const char* call_hip_kernel = "cinn_call_hip_kernel";
+ 
+diff --git a/paddle/phi/backends/device_ext.h b/paddle/phi/backends/device_ext.h
+index 5f8f669..68cff1c 100644
+--- a/paddle/phi/backends/device_ext.h
++++ b/paddle/phi/backends/device_ext.h
+@@ -169,6 +169,22 @@ struct C_CinnInterface {
+ 
+   // --- Compile Strategy ---
+   C_Status (*apply_custom_pass)(void* dev_ptr, void* ir_module);
++
++  // Optional cooperative-launch extension. Keep it at the end and check `size`
++  // before access: existing vendor plugins may expose only the prefix above.
++  // The vendor grid-reduction runtime must implement a grid-wide barrier.
++  C_Status (*launch_cooperative_kernel)(void* dev_ptr,
++                                        void* func_ptr,
++                                        void** args,
++                                        int num_args,
++                                        int gx,
++                                        int gy,
++                                        int gz,
++                                        int bx,
++                                        int by,
++                                        int bz,
++                                        int shm,
++                                        void* stream);
+ };
+ 
+ struct C_DeviceInterface {

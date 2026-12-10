@@ -9,10 +9,12 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Exercise dynamic non-last-axis reduction with a partial spatial warp.
+"""Check grid reductions and their fused broadcast consumers.
 
 Aligned columns exercise cooperative grid reduction on C500. The 67-column
 tail must select block reduction, because its lanes skip the collective call.
+Centering crosses the dynamic reduction threshold at H=21; before the fix,
+its broadcast consumer reads incomplete partial sums even when plain sums pass.
 """
 
 import argparse
@@ -47,6 +49,10 @@ def main():
         def forward(self, x):
             return x.sum(axis=0)
 
+    class Center(paddle.nn.Layer):
+        def forward(self, x):
+            return x - x.mean(axis=(0, 2, 3), keepdim=True)
+
     rng = np.random.default_rng(20261210)
     results = []
     for columns, dynamic in [(128, True), (67, True), (128, False), (67, False)]:
@@ -72,10 +78,59 @@ def main():
             y.sum().backward()
             np.testing.assert_array_equal(x.grad.numpy(), np.ones_like(values))
             row = {
+                "operation": "sum",
                 "shape": list(values.shape),
                 "dynamic": dynamic,
                 "relative_l2": relative_l2,
                 "max_abs": float(np.abs(actual - expected).max()),
+            }
+            results.append(row)
+            print("COOPERATIVE_REDUCE_PASS", json.dumps(row), flush=True)
+
+    # Positive means make missing partial sums observable after broadcasting.
+    rng = np.random.default_rng(20261210)
+    for dynamic in [True, False]:
+        heights = [20, 21, 24, 24] if dynamic else [24, 24]
+        spec = [-1, 128, -1, 160] if dynamic else [5, 128, 24, 160]
+        compiled = paddle.jit.to_static(
+            Center(),
+            full_graph=True,
+            backend="CINN",
+            input_spec=[paddle.static.InputSpec(spec, "float32")],
+        )
+        for height in heights:
+            shape = (5, 128, height, 160)
+            values = rng.normal(loc=1.0, size=shape).astype("float32")
+            upstream = rng.normal(size=shape).astype("float32")
+            x = paddle.to_tensor(values, stop_gradient=False)
+            y = compiled(x)
+            reference = values.astype("float64")
+            expected = reference - reference.mean(axis=(0, 2, 3), keepdims=True)
+
+            def compare(actual, expected, name):
+                actual = actual.numpy().astype("float64")
+                delta = actual - expected
+                relative = float(np.linalg.norm(delta) / np.linalg.norm(expected))
+                context = f"center {name}, shape={shape}, dynamic={dynamic}"
+                assert relative < 1e-5, f"{context}: relative_l2={relative}"
+                np.testing.assert_allclose(
+                    actual, expected, rtol=1e-4, atol=1e-4, err_msg=context
+                )
+                return relative, float(np.abs(delta).max())
+
+            relative_l2, max_abs = compare(y, expected, "forward")
+            (y * paddle.to_tensor(upstream)).sum().backward()
+            gradient = upstream.astype("float64")
+            expected_grad = gradient - gradient.mean(axis=(0, 2, 3), keepdims=True)
+            grad_relative_l2, grad_max_abs = compare(x.grad, expected_grad, "gradient")
+            row = {
+                "operation": "center",
+                "shape": list(shape),
+                "dynamic": dynamic,
+                "relative_l2": relative_l2,
+                "max_abs": max_abs,
+                "grad_relative_l2": grad_relative_l2,
+                "grad_max_abs": grad_max_abs,
             }
             results.append(row)
             print("COOPERATIVE_REDUCE_PASS", json.dumps(row), flush=True)

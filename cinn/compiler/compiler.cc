@@ -1183,7 +1183,7 @@ __device__ inline argidx_fp32_i64 cinn_block_reduce_max_argidx_fp32_i64(const ar
 }
 
 // i32 variants
-__device__ inline argidx_fp32_i32 cinn_block_reduce_max(const argidx_fp32_i32 value, argidx_fp32_i32 *shm, bool return_warp = false) {
+__device__ inline argidx_fp32_i32 cinn_block_reduce_max_i32_impl(const argidx_fp32_i32 value, argidx_fp32_i32 *shm, bool return_warp = false) {
     return cinn_block_reduce_shm_impl(value, shm, ArgIdxMaxOp());
 }
 
@@ -1196,7 +1196,7 @@ __device__ inline argidx_fp32_i32 cinn_block_reduce_min_argidx_fp32_i32(const ar
 }
 
 __device__ inline argidx_fp32_i32 cinn_block_reduce_max_argidx_fp32_i32(const argidx_fp32_i32 value, argidx_fp32_i32 *shm, bool return_warp = false) {
-    return cinn_block_reduce_max(value, shm, return_warp);
+    return cinn_block_reduce_max_i32_impl(value, shm, return_warp);
 }
 
 } // extern "C"

@@ -378,6 +378,7 @@ file(
   ${PADDLE_SOURCE_DIR}/paddle/phi/kernels/gpu/rms_norm_kernel.cu
   ${PADDLE_SOURCE_DIR}/paddle/phi/kernels/fusion/gpu/fc_kernel.cu
   ${PADDLE_SOURCE_DIR}/paddle/phi/kernels/funcs/fc_functor.cu
+  ${PADDLE_SOURCE_DIR}/paddle/phi/kernels/funcs/fc_functor_gpu.cc
   ${PADDLE_SOURCE_DIR}/paddle/phi/kernels/gpu/squared_l2_norm_kernel.cu
   ${PADDLE_SOURCE_DIR}/paddle/phi/kernels/gpu/squared_l2_norm_grad_kernel.cu
   ${PADDLE_SOURCE_DIR}/paddle/phi/kernels/gpu/reduce_kernel.cu
@@ -841,8 +842,8 @@ if(WITH_CINN)
   target_include_directories(${TARGET_NAME}
                              PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/cinn")
   # cinn/ builds metax_cinn_obj (InitCinnInterface, called from runtime.cc under
-  # WITH_CINN) as an OBJECT library but the parent never linked it in -> the glue
-  # symbols were missing from libpaddle-metax-gpu.so. Link the objects.
+  # WITH_CINN) as an OBJECT library but the parent never linked it in -> the
+  # glue symbols were missing from libpaddle-metax-gpu.so. Link the objects.
   target_link_libraries(${TARGET_NAME} PRIVATE metax_cinn_obj)
 endif()
 

@@ -1,0 +1,1301 @@
+diff --git a/.gitmodules b/.gitmodules
+index d5a41a518f..d71323157e 100644
+--- a/.gitmodules
++++ b/.gitmodules
+@@ -50,10 +50,10 @@
+ 	path = third_party/glog
+ 	url = https://github.com/google/glog.git
+ 	ignore = dirty
+-[submodule "third_party/eigen3"]
+-	path = third_party/eigen3
+-	url = https://gitlab.com/libeigen/eigen.git
+-	ignore = dirty
++# [submodule "third_party/eigen3"]
++# 	path = third_party/eigen3
++# 	url = https://gitlab.com/libeigen/eigen.git
++# 	ignore = dirty
+ [submodule "third_party/cub"]
+ 	path = third_party/cub
+ 	url = https://github.com/NVIDIA/cub.git
+diff --git a/cmake/external/eigen.cmake b/cmake/external/eigen.cmake
+index 6790d961f8..37b841bfc4 100644
+--- a/cmake/external/eigen.cmake
++++ b/cmake/external/eigen.cmake
+@@ -42,14 +42,14 @@ endif()
+ file(TO_NATIVE_PATH "${PADDLE_SOURCE_DIR}/patches/eigen/TensorRandom.h.patch"
+      tensor_random_header)
+ # See: [Why calling some `git` commands before `patch`?]
+-set(EIGEN_PATCH_COMMAND
+-    git checkout -- Eigen/src/Core/arch/SSE/Complex.h
+-    unsupported/Eigen/CXX11/src/Tensor/TensorRandom.h && git checkout
+-    ${EIGEN_TAG} && git apply ${tensor_random_header})
++# set(EIGEN_PATCH_COMMAND
++#     git checkout -- Eigen/src/Core/arch/SSE/Complex.h
++#     unsupported/Eigen/CXX11/src/Tensor/TensorRandom.h && git checkout
++#     ${EIGEN_TAG} && git apply ${tensor_random_header})
+ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+   file(TO_NATIVE_PATH ${PADDLE_SOURCE_DIR}/patches/eigen/Complex.h.patch
+        complex_header)
+-  set(EIGEN_PATCH_COMMAND ${EIGEN_PATCH_COMMAND} && git apply ${complex_header})
++  # set(EIGEN_PATCH_COMMAND ${EIGEN_PATCH_COMMAND} && git apply ${complex_header})
+ endif()
+ 
+ set(EIGEN_INCLUDE_DIR ${SOURCE_DIR})
+diff --git a/cmake/external/warpctc.cmake b/cmake/external/warpctc.cmake
+index 02e48a1edd..ff21d042ba 100644
+--- a/cmake/external/warpctc.cmake
++++ b/cmake/external/warpctc.cmake
+@@ -24,6 +24,7 @@ set(WARPCTC_INSTALL_DIR ${THIRD_PARTY_PATH}/install/warpctc)
+ #set(WARPCTC_REPOSITORY  https://gitee.com/tianjianhe/warp-ctc.git)
+ set(WARPCTC_TAG bdc2b4550453e0ef2d3b5190f9c6103a84eff184)
+ set(SOURCE_DIR ${PADDLE_SOURCE_DIR}/third_party/warpctc)
++set(WARPCTC_METAX_PATCH "${SOURCE_DIR}/warpctc.patch")
+ set(WARPCTC_PATCH_COMMAND "")
+ set(WARPCTC_CCBIN_OPTION "")
+ if(WIN32)
+@@ -35,6 +36,13 @@ else()
+       git checkout -- . && git checkout ${WARPCTC_TAG} && patch -Nd
+       ${SOURCE_DIR} <
+       ${PADDLE_SOURCE_DIR}/patches/warpctc/CMakeLists.txt.cuda.patch)
++  file(COPY ${CMAKE_SOURCE_DIR}/../patches/intrinsics.cuh
++       DESTINATION ${SOURCE_DIR}/include/contrib/moderngpu/include/device/)
++  message(STATUS "atch file path: ${CMAKE_SOURCE_DIR}/../patches/intrinsics.cuh")
++  message(
++    STATUS
++      "ModernGPU device path: ${SOURCE_DIR}/include/contrib/moderngpu/include/device/"
++  )
+ endif()
+ 
+ if(NOT WIN32 AND WITH_GPU)
+@@ -50,13 +58,13 @@ endif()
+ 
+ if(WITH_ROCM)
+   if(DEFINED PADDLE_ROCM_VERSION AND PADDLE_ROCM_VERSION GREATER_EQUAL 70000000)
+-    set(WARPCTC_PATCH_ROCM_COMMAND
++    set(WARPCTC_PATHCH_ROCM_COMMAND
+         patch -p1 <
+         ${PADDLE_SOURCE_DIR}/patches/warpctc/CMakeLists.txt.rocm.patch && patch
+         -p1 < ${PADDLE_SOURCE_DIR}/patches/warpctc/devicetypes.cuh.patch && cp
+         ${PADDLE_SOURCE_DIR}/cmake/hip.cmake cmake/hip.cmake)
+   else()
+-    set(WARPCTC_PATCH_ROCM_COMMAND
++    set(WARPCTC_PATHCH_ROCM_COMMAND
+         patch -p1 <
+         ${PADDLE_SOURCE_DIR}/patches/warpctc/CMakeLists.txt.rocm.patch && patch
+         -p1 < ${PADDLE_SOURCE_DIR}/patches/warpctc/devicetypes.cuh.patch &&
+@@ -113,23 +121,26 @@ if(WIN32)
+   set(WARPCTC_CXX_FLAGS_DEBUG
+       $<FILTER:${CMAKE_CXX_FLAGS_DEBUG},EXCLUDE,/Zc:inline>)
+ else()
+-  set(WARPCTC_C_FLAGS ${CMAKE_C_FLAGS})
++  set(WARPCTC_C_FLAGS "${CMAKE_C_FLAGS} -fPIC")
+   set(WARPCTC_C_FLAGS_DEBUG ${CMAKE_C_FLAGS_DEBUG})
+   set(WARPCTC_C_FLAGS_RELEASE ${CMAKE_C_FLAGS_RELEASE})
+-  set(WARPCTC_CXX_FLAGS ${CMAKE_CXX_FLAGS})
++  set(WARPCTC_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fPIC")
+   set(WARPCTC_CXX_FLAGS_RELEASE ${CMAKE_CXX_FLAGS_RELEASE})
+   set(WARPCTC_CXX_FLAGS_DEBUG ${CMAKE_CXX_FLAGS_DEBUG})
+ endif()
+ 
+-# For CMake >= 4.0.0, force policy compatibility for third-party warpctc's CMake.
+-set(WARPCTC_POLICY_ARGS "")
+-if(CMAKE_VERSION VERSION_GREATER_EQUAL "4.0.0")
+-  message(
+-    WARNING
+-      "warpctc: forcing CMake policy compatibility for CMake >= 4.0 (CMAKE_POLICY_VERSION_MINIMUM=3.5)"
+-  )
+-  set(WARPCTC_POLICY_ARGS "-DCMAKE_POLICY_VERSION_MINIMUM=3.5")
+-endif()
++set(SRC_FILE "${CMAKE_SOURCE_DIR}/../patches/intrinsics.cuh")
++# 定义目标文件夹路径
++set(DST_DIR "${SOURCE_DIR}/include/contrib/moderngpu/include/device/")
++
++# 【关键】打印具体路径用于调试
++message(STATUS ">>> [DEBUG] COPY SOURCE: ${SRC_FILE}")
++message(STATUS ">>> [DEBUG] COPY DESTINATION DIR: ${DST_DIR}")
++
++# 定义复制命令
++set(COPY_COMMAND
++    ${CMAKE_COMMAND} -E copy "${SRC_FILE}" "${DST_DIR}"
++)
+ 
+ ExternalProject_Add(
+   extern_warpctc
+@@ -140,7 +151,13 @@ ExternalProject_Add(
+   PATCH_COMMAND
+   COMMAND ${WARPCTC_PATCH_COMMAND}
+   COMMAND ${WARPCTC_PATCH_CUDA_COMMAND}
+-  COMMAND ${WARPCTC_PATCH_ROCM_COMMAND}
++  COMMAND ${COPY_COMMAND}
++  COMMAND ${WARPCTC_PATHCH_ROCM_COMMAND}
++  COMMAND ${CMAKE_COMMAND} -E echo
++          "warpctc: applying metax warpctc-corex.patch..."
++  COMMAND patch -p1 -i "${WARPCTC_METAX_PATCH}"
++  COMMAND ${CMAKE_COMMAND} -E echo
++          "warpctc: metax warpctc-corex.patch applied successfully."
+   #BUILD_ALWAYS    1
+   CMAKE_ARGS -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
+              -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}
+@@ -151,10 +168,10 @@ ExternalProject_Add(
+              -DCMAKE_CXX_FLAGS_RELEASE=${WARPCTC_CXX_FLAGS_RELEASE}
+              -DCMAKE_CXX_FLAGS_DEBUG=${WARPCTC_CXX_FLAGS_DEBUG}
+              -DCMAKE_INSTALL_PREFIX=${WARPCTC_INSTALL_DIR}
+-             -DWITH_GPU=${WITH_GPU}
++             -DWITH_GPU=ON
+              -DWITH_ROCM=${WITH_ROCM}
+              ${WARPCTC_ROCM_CMAKE_ARGS}
+-             -DWITH_OMP=${USE_OMP}
++             -DWITH_OMP=OFF
+              -DNVCC_FLAGS_EXTRA=${NVCC_FLAGS_EXTRA}
+              -DWITH_TORCH=OFF
+              -DCMAKE_DISABLE_FIND_PACKAGE_Torch=ON
+@@ -164,7 +181,6 @@ ExternalProject_Add(
+              -DCMAKE_BUILD_TYPE=${THIRD_PARTY_BUILD_TYPE}
+              -DCUDA_TOOLKIT_ROOT_DIR=${CUDA_TOOLKIT_ROOT_DIR}
+              ${EXTERNAL_OPTIONAL_ARGS}
+-             ${WARPCTC_POLICY_ARGS}
+              ${WARPCTC_CCBIN_OPTION}
+   CMAKE_CACHE_ARGS
+     -DCMAKE_BUILD_TYPE:STRING=${THIRD_PARTY_BUILD_TYPE}
+diff --git a/cmake/external/warprnnt.cmake b/cmake/external/warprnnt.cmake
+index 2a4ce28a12..4159985be0 100644
+--- a/cmake/external/warprnnt.cmake
++++ b/cmake/external/warprnnt.cmake
+@@ -115,10 +115,10 @@ if(WIN32)
+   set(WARPRNNT_CXX_FLAGS_DEBUG
+       $<FILTER:${CMAKE_CXX_FLAGS_DEBUG},EXCLUDE,/Zc:inline>)
+ else()
+-  set(WARPRNNT_C_FLAGS ${CMAKE_C_FLAGS})
++  set(WARPRNNT_C_FLAGS "${CMAKE_C_FLAGS} -fPIC")
+   set(WARPRNNT_C_FLAGS_DEBUG ${CMAKE_C_FLAGS_DEBUG})
+   set(WARPRNNT_C_FLAGS_RELEASE ${CMAKE_C_FLAGS_RELEASE})
+-  set(WARPRNNT_CXX_FLAGS ${CMAKE_CXX_FLAGS})
++  set(WARPRNNT_C_FLAGS "${CMAKE_C_FLAGS} -fPIC")
+   set(WARPRNNT_CXX_FLAGS_RELEASE ${CMAKE_CXX_FLAGS_RELEASE})
+   set(WARPRNNT_CXX_FLAGS_DEBUG ${CMAKE_CXX_FLAGS_DEBUG})
+ endif()
+@@ -151,7 +151,7 @@ ExternalProject_Add(
+              -DCMAKE_CXX_FLAGS_RELEASE=${WARPRNNT_CXX_FLAGS_RELEASE}
+              -DCMAKE_CXX_FLAGS_DEBUG=${WARPRNNT_CXX_FLAGS_DEBUG}
+              -DCMAKE_INSTALL_PREFIX=${WARPRNNT_INSTALL_DIR}
+-             -DWITH_GPU=${WITH_GPU}
++             -DWITH_GPU=ON
+              -DWITH_ROCM=${WITH_ROCM}
+              ${WARPRNNT_ROCM_CMAKE_ARGS}
+              -DWITH_OMP=${USE_OMP}
+diff --git a/paddle/common/flags.cc b/paddle/common/flags.cc
+index 28e8438089..d158c05dfb 100644
+--- a/paddle/common/flags.cc
++++ b/paddle/common/flags.cc
+@@ -131,7 +131,7 @@ PHI_DEFINE_EXPORTED_bool(
+ 
+ // NOTE(zhiqiu): better to share the flags, otherwise we will have too many
+ // flags.
+-#if defined(PADDLE_WITH_CUDA) || defined(PADDLE_WITH_HIP)
++#if defined(PADDLE_WITH_CUDA) || defined(PADDLE_WITH_HIP) || defined(PADDLE_WITH_CUSTOM_DEVICE)
+ 
+ /**
+  * CUDA related related FLAG
+@@ -170,7 +170,7 @@ PHI_DEFINE_EXPORTED_string(
+     "share-memory only.");
+ #endif
+ 
+-#if defined(PADDLE_WITH_CUDA) || defined(PADDLE_WITH_HIP)
++#if defined(PADDLE_WITH_CUDA) || defined(PADDLE_WITH_HIP) || defined(PADDLE_WITH_CUSTOM_DEVICE)
+ /**
+  * CUDA related FLAG
+  * Name: FLAGS_cublaslt_exhaustive_search_times
+@@ -207,7 +207,7 @@ PHI_DEFINE_EXPORTED_bool(
+     true,
+     "Whether enable api kernel fallback to CPU one when not found");
+ 
+-#if defined(PADDLE_WITH_CUDA) || defined(PADDLE_WITH_HIP)
++#if defined(PADDLE_WITH_CUDA) || defined(PADDLE_WITH_HIP) || defined(PADDLE_WITH_CUSTOM_DEVICE)
+ /**
+  * CUDNN related FLAG
+  * Name: FLAGS_cudnn_deterministic
+@@ -352,7 +352,8 @@ PHI_DEFINE_EXPORTED_bool(
+ 
+ #endif
+ 
+-#if defined(PADDLE_WITH_CUDA) || defined(PADDLE_WITH_HIP)
++#if defined(PADDLE_WITH_CUDA) || defined(PADDLE_WITH_HIP) || \
++    defined(PADDLE_WITH_CUSTOM_DEVICE)
+ 
+ #ifdef PADDLE_WITH_HIP
+ /**
+@@ -392,7 +393,7 @@ PHI_DEFINE_EXPORTED_bool(
+     "batch_norm, default is False.");
+ #endif
+ 
+-#if defined(PADDLE_WITH_CUDA) || defined(PADDLE_WITH_HIP)
++#if defined(PADDLE_WITH_CUDA) || defined(PADDLE_WITH_HIP) || defined(PADDLE_WITH_CUSTOM_DEVICE)
+ 
+ /**
+  * NCCL related FLAG
+@@ -1001,7 +1002,7 @@ PHI_DEFINE_EXPORTED_string(trt_engine_serialized_path,
+  * Example:
+  * Note: Check kernel launch status after every kernel compute.
+  */
+-#if defined(PADDLE_WITH_CUDA) || defined(PADDLE_WITH_HIP)
++#if defined(PADDLE_WITH_CUDA) || defined(PADDLE_WITH_HIP) || defined(PADDLE_WITH_CUSTOM_DEVICE)
+ PHI_DEFINE_EXPORTED_bool(
+     check_kernel_launch,
+     false,
+@@ -1016,7 +1017,7 @@ PHI_DEFINE_EXPORTED_bool(
+  * Example:
+  * Note: Disable cudnn in conv2d.
+  */
+-#if defined(PADDLE_WITH_CUDA) || defined(PADDLE_WITH_HIP)
++#if defined(PADDLE_WITH_CUDA) || defined(PADDLE_WITH_HIP) || defined(PADDLE_WITH_CUSTOM_DEVICE)
+ PHI_DEFINE_EXPORTED_bool(conv2d_disable_cudnn,
+                          false,
+                          "Disable cudnn in conv2d");
+@@ -1034,7 +1035,7 @@ PHI_DEFINE_EXPORTED_bool(use_fast_math,
+  * Example:
+  * Note: Disable cudnn in conv3d.
+  */
+-#if defined(PADDLE_WITH_CUDA) || defined(PADDLE_WITH_HIP)
++#if defined(PADDLE_WITH_CUDA) || defined(PADDLE_WITH_HIP) || defined(PADDLE_WITH_CUSTOM_DEVICE)
+ PHI_DEFINE_EXPORTED_bool(conv3d_disable_cudnn,
+                          false,
+                          "Disable cudnn in conv3d");
+@@ -1502,7 +1503,7 @@ PHI_DEFINE_EXPORTED_bool(multi_node_sample_use_gpu_table,
+  * Note: nccl blocking wait.
+  */
+ 
+-#if defined(PADDLE_WITH_CUDA) || defined(PADDLE_WITH_HIP)
++#if defined(PADDLE_WITH_CUDA) || defined(PADDLE_WITH_HIP) || defined(PADDLE_WITH_CUSTOM_DEVICE)
+ PHI_DEFINE_EXPORTED_bool(nccl_blocking_wait, false, "nccl blocking wait");
+ #endif
+ 
+@@ -1519,7 +1520,7 @@ PHI_DEFINE_EXPORTED_bool(nccl_blocking_wait, false, "nccl blocking wait");
+ PHI_DEFINE_EXPORTED_bool(flagcx_blocking_wait, false, "flagcx blocking wait");
+ #endif
+ 
+-#if defined(PADDLE_WITH_CUDA) || defined(PADDLE_WITH_HIP)
++#if defined(PADDLE_WITH_CUDA) || defined(PADDLE_WITH_HIP) || defined(PADDLE_WITH_CUSTOM_DEVICE)
+ PHI_DEFINE_EXPORTED_bool(benchmark_nccl,
+                          false,
+                          "enable nccl debug mode to synchronize nccl comm");
+@@ -1532,7 +1533,7 @@ PHI_DEFINE_EXPORTED_bool(benchmark_nccl,
+  * Value Range: bool, default=false
+  */
+ 
+-#if defined(PADDLE_WITH_CUDA) || defined(PADDLE_WITH_HIP)
++#if defined(PADDLE_WITH_CUDA) || defined(PADDLE_WITH_HIP) || defined(PADDLE_WITH_CUSTOM_DEVICE)
+ PHI_DEFINE_EXPORTED_bool(enable_nccl_dynamic_check,
+                          false,
+                          "enable nccl dynamic checks");
+@@ -2366,7 +2367,7 @@ PHI_DEFINE_EXPORTED_bool(print_offload_info,
+                          false,
+                          "Whether to print the offload information.");
+ 
+-#if defined(PADDLE_WITH_CUDA) || defined(PADDLE_WITH_HIP)
++#if defined(PADDLE_WITH_CUDA) || defined(PADDLE_WITH_HIP) || defined(PADDLE_WITH_CUSTOM_DEVICE)
+ /**
+  * FlashAttention related FLAG
+  * Name: FLAGS_flash_attn_version
+diff --git a/paddle/fluid/operators/fused/CMakeLists.txt b/paddle/fluid/operators/fused/CMakeLists.txt
+index 8d445b39ae..2abd80ca7d 100755
+--- a/paddle/fluid/operators/fused/CMakeLists.txt
++++ b/paddle/fluid/operators/fused/CMakeLists.txt
+@@ -39,6 +39,11 @@ if(WITH_GPU OR WITH_ROCM)
+     op_library(fused_multi_transformer_int8_op)
+   endif()
+ 
++  if (1)
++  op_library(fused_gemm_epilogue_op)
++  endif()
++
++
+   if(CUDA_VERSION GREATER_EQUAL 11.6)
+     op_library(fused_gemm_epilogue_op)
+   endif()
+diff --git a/paddle/phi/backends/context_pool.cc b/paddle/phi/backends/context_pool.cc
+index c6e86c75bb..aa50b67ded 100644
+--- a/paddle/phi/backends/context_pool.cc
++++ b/paddle/phi/backends/context_pool.cc
+@@ -21,6 +21,7 @@ limitations under the License. */
+ #include "paddle/phi/core/enforce.h"
+ 
+ COMMON_DECLARE_bool(use_default_stream);
++COMMON_DECLARE_bool(cublas_allow_tf32);
+ 
+ namespace phi {
+ 
+diff --git a/paddle/phi/backends/dynload/dynamic_loader.cc b/paddle/phi/backends/dynload/dynamic_loader.cc
+index 9b053506d6..d5256ffc5b 100644
+--- a/paddle/phi/backends/dynload/dynamic_loader.cc
++++ b/paddle/phi/backends/dynload/dynamic_loader.cc
+@@ -19,7 +19,7 @@ limitations under the License. */
+ #include <locale>
+ #include <string>
+ #include <vector>
+-#include "paddle/phi/backends/dynload/cupti_lib_path.h"
++// #include "paddle/phi/backends/dynload/cupti_lib_path.h"
+ #include "paddle/phi/common/port.h"
+ #include "paddle/phi/core/enforce.h"
+ 
+@@ -113,6 +113,10 @@ COMMON_DECLARE_string(magma_dir);
+ #define SPARSELT_LIB_NAME "libcusparseLt.so"
+ #endif
+ 
++#ifndef CUPTI_LIB_PATH
++#define CUPTI_LIB_PATH "@CUPTI_LIBRARY_PATH@"
++#endif
++
+ #ifdef PADDLE_WITH_HIP
+ 
+ PHI_DEFINE_string(miopen_dir,
+diff --git a/paddle/phi/backends/gpu/cuda/cuda_device_function.h b/paddle/phi/backends/gpu/cuda/cuda_device_function.h
+index 092365a961..8bd3f9fcea 100644
+--- a/paddle/phi/backends/gpu/cuda/cuda_device_function.h
++++ b/paddle/phi/backends/gpu/cuda/cuda_device_function.h
+@@ -1,3 +1,4 @@
++// 2024 - Modified by MetaX Integrated Circuits (Shanghai) Co., Ltd. All Rights Reserved.
+ /* Copyright (c) 2022 PaddlePaddle Authors. All Rights Reserved.
+ 
+ Licensed under the Apache License, Version 2.0 (the "License");
+@@ -23,7 +24,7 @@ namespace phi {
+ namespace backends {
+ namespace gpu {
+ 
+-#define FULL_WARP_MASK 0xFFFFFFFF
++#define FULL_WARP_MASK 0xFFFFFFFFFFFFFFFFULL
+ #define CREATE_SHFL_MASK(mask, predicate) \
+   mask = __ballot_sync(FULL_WARP_MASK, (predicate))
+ 
+@@ -43,12 +44,12 @@ namespace gpu {
+ 
+ template <typename T>
+ __forceinline__ __device__ T
+-CudaShuffleDownSync(unsigned mask, T val, int delta, int width = warpSize) {
++CudaShuffleDownSync(unsigned long long mask, T val, int delta, int width = warpSize) {
+   return __shfl_down_sync(mask, val, static_cast<unsigned>(delta), width);
+ }
+ 
+ template <typename T>
+-__forceinline__ __device__ T CudaShuffleXorSync(unsigned mask,
++__forceinline__ __device__ T CudaShuffleXorSync(unsigned long long mask,
+                                                 T val,
+                                                 int width = warpSize) {
+   return __shfl_xor_sync(mask, val, width);
+@@ -56,14 +57,14 @@ __forceinline__ __device__ T CudaShuffleXorSync(unsigned mask,
+ 
+ template <>
+ __forceinline__ __device__ phi::dtype::float16 CudaShuffleDownSync(
+-    unsigned mask, phi::dtype::float16 val, int delta, int width) {
++    unsigned long long mask, phi::dtype::float16 val, int delta, int width) {
+   return phi::dtype::float16(__shfl_down_sync(
+       mask, val.to_half(), static_cast<unsigned>(delta), width));
+ }
+ 
+ template <>
+ __forceinline__ __device__ phi::dtype::bfloat16 CudaShuffleDownSync(
+-    unsigned mask, phi::dtype::bfloat16 val, int delta, int width) {
++    unsigned long long mask, phi::dtype::bfloat16 val, int delta, int width) {
+ #if defined(PADDLE_CUDA_BF16)
+   return phi::dtype::bfloat16(__shfl_down_sync(
+       mask, val.to_nv_bfloat16(), static_cast<unsigned>(delta), width));
+@@ -75,7 +76,7 @@ __forceinline__ __device__ phi::dtype::bfloat16 CudaShuffleDownSync(
+ 
+ template <>
+ __forceinline__ __device__ phi::dtype::complex<float> CudaShuffleDownSync(
+-    unsigned mask, phi::dtype::complex<float> val, int delta, int width) {
++    unsigned long long mask, phi::dtype::complex<float> val, int delta, int width) {
+   float real = static_cast<float>(__shfl_down_sync(
+       mask, static_cast<float>(val.real), static_cast<unsigned>(delta), width));
+   float imag = static_cast<float>(__shfl_down_sync(
+@@ -85,7 +86,7 @@ __forceinline__ __device__ phi::dtype::complex<float> CudaShuffleDownSync(
+ 
+ template <>
+ __forceinline__ __device__ phi::dtype::complex<double> CudaShuffleDownSync(
+-    unsigned mask, phi::dtype::complex<double> val, int delta, int width) {
++    unsigned long long mask, phi::dtype::complex<double> val, int delta, int width) {
+   double real =
+       static_cast<double>(__shfl_down_sync(mask,
+                                            static_cast<double>(val.real),
+@@ -101,20 +102,20 @@ __forceinline__ __device__ phi::dtype::complex<double> CudaShuffleDownSync(
+ 
+ template <>
+ __forceinline__ __device__ phi::dtype::float16 CudaShuffleXorSync(
+-    unsigned mask, phi::dtype::float16 val, int width) {
++    unsigned long long mask, phi::dtype::float16 val, int width) {
+   return phi::dtype::float16(__shfl_xor_sync(mask, val.to_half(), width));
+ }
+ 
+ template <>
+ __forceinline__ __device__ phi::dtype::bfloat16 CudaShuffleXorSync(
+-    unsigned mask, phi::dtype::bfloat16 val, int width) {
++    unsigned long long mask, phi::dtype::bfloat16 val, int width) {
+   return phi::dtype::bfloat16(
+       __shfl_xor_sync(mask, val.to_nv_bfloat16(), width));
+ }
+ 
+ template <>
+ __forceinline__ __device__ phi::dtype::complex<float> CudaShuffleXorSync(
+-    unsigned mask, phi::dtype::complex<float> val, int width) {
++    unsigned long long mask, phi::dtype::complex<float> val, int width) {
+   float real = static_cast<float>(
+       __shfl_xor_sync(mask, static_cast<float>(val.real), width));
+   float imag = static_cast<float>(
+@@ -124,7 +125,7 @@ __forceinline__ __device__ phi::dtype::complex<float> CudaShuffleXorSync(
+ 
+ template <>
+ __forceinline__ __device__ phi::dtype::complex<double> CudaShuffleXorSync(
+-    unsigned mask, phi::dtype::complex<double> val, int width) {
++    unsigned long long mask, phi::dtype::complex<double> val, int width) {
+   double real = static_cast<double>(
+       __shfl_xor_sync(mask, static_cast<double>(val.real), width));
+   double imag = static_cast<double>(
+@@ -134,7 +135,7 @@ __forceinline__ __device__ phi::dtype::complex<double> CudaShuffleXorSync(
+ 
+ template <typename T>
+ __forceinline__ __device__ T
+-CudaShuffleSync(unsigned mask, T val, int src_line, int width = 32) {
++CudaShuffleSync(unsigned long long mask, T val, int src_line, int width = 32) {
+   return __shfl_sync(mask, val, src_line, width);
+ }
+ 
+@@ -153,7 +154,7 @@ __device__ T reduceSum(T val, int tid, int len) {
+   // but most card's warp size is 32.
+   const int warpSize = 32;
+   __shared__ T shm[warpSize];
+-  unsigned mask = 0u;
++  unsigned long long mask = 0ull;
+   CREATE_SHFL_MASK(mask, tid < len);
+ 
+   for (int offset = warpSize / 2; offset > 0; offset /= 2)
+diff --git a/paddle/phi/backends/gpu/gpu_primitives.h b/paddle/phi/backends/gpu/gpu_primitives.h
+index 9927bb2f86..ed0ccc0f41 100644
+--- a/paddle/phi/backends/gpu/gpu_primitives.h
++++ b/paddle/phi/backends/gpu/gpu_primitives.h
+@@ -20,6 +20,7 @@ limitations under the License. */
+ #include <hip/hip_runtime.h>
+ #endif
+ #include <stdio.h>
++#include <cstdint>
+ 
+ #include "paddle/phi/common/bfloat16.h"
+ #include "paddle/phi/common/complex.h"
+diff --git a/paddle/phi/common/float16.h b/paddle/phi/common/float16.h
+index d970878dc2..cb33f31fbb 100644
+--- a/paddle/phi/common/float16.h
++++ b/paddle/phi/common/float16.h
+@@ -105,8 +105,12 @@ struct PADDLE_ALIGN(2) float16 {
+ #endif
+ 
+   HOSTDEVICE inline explicit float16(float val) {
+-#if defined(PADDLE_CUDA_FP16) && \
+-    (defined(__HIPCC__) || (defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 300))
++// #if defined(PADDLE_CUDA_FP16) && \
++//     (defined(__HIPCC__) || (defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 300))
++//     WITH_GPU=
++#if defined(PADDLE_WITH_CUDA)
++    // #error ">>> 探测成功：PADDLE_WITH_GPU 已定义，代码进入了此分支！ <<<"
++// #if (1)
+     half tmp = __float2half(val);
+     x = *reinterpret_cast<uint16_t*>(&tmp);
+ 
+diff --git a/paddle/phi/core/enforce.h b/paddle/phi/core/enforce.h
+index 610869558b..7289348bf4 100644
+--- a/paddle/phi/core/enforce.h
++++ b/paddle/phi/core/enforce.h
+@@ -100,7 +100,7 @@ inline bool is_error(bool stat) { return !stat; }
+ 
+ PADDLE_API void ThrowWarnInternal(const std::string& message);
+ 
+-#if defined(__CUDA_ARCH__)
++#if defined(__CUDACC__)
+ // For cuda, the assertions can affect performance and it is therefore
+ // recommended to disable them in production code
+ // https://docs.nvidia.com/cuda/cuda-c-programming-guide/index.html#assertion
+@@ -112,7 +112,7 @@ PADDLE_API void ThrowWarnInternal(const std::string& message);
+              __LINE__,                                             \
+              #_IS_NOT_ERROR,                                       \
+              ##__VA_ARGS__);                                       \
+-      asm("trap;");                                                \
++      __builtin_trap();                                            \
+     }                                                              \
+   } while (0)
+ #elif defined(__HIPCC__)
+diff --git a/paddle/phi/kernels/funcs/blas/blaslt_gemm_search.h b/paddle/phi/kernels/funcs/blas/blaslt_gemm_search.h
+index 5c8778832d..da86ff2c2c 100644
+--- a/paddle/phi/kernels/funcs/blas/blaslt_gemm_search.h
++++ b/paddle/phi/kernels/funcs/blas/blaslt_gemm_search.h
+@@ -628,7 +628,13 @@ class CublasLtAlgoCache {
+     infile >> cublaslt_version;
+     VLOG(1) << "cublaslt_version " << cublaslt_version;
+ 
+-    if (dynload::cublasLtGetCudartVersion() != cublaslt_version) {
++    // if (dynload::cublasLtGetCudartVersion() != cublaslt_version) {
++    //   LOG(INFO) << algo_caches_file_
++    //             << " is not compatible with current cublaslt_version "
++    //             << real_cublaslt_version;
++    //   return;
++    // }
++    if (3000 != cublaslt_version) {
+       LOG(INFO) << algo_caches_file_
+                 << " is not compatible with current cublaslt_version "
+                 << real_cublaslt_version;
+@@ -655,7 +661,8 @@ class CublasLtAlgoCache {
+       if (dev == 0) {
+         std::ofstream outfile;
+         outfile.open(algo_caches_file_, std::ios::out | std::ios::trunc);
+-        outfile << dynload::cublasLtGetCudartVersion() << std::endl;
++        // outfile << dynload::cublasLtGetCudartVersion() << std::endl;
++        outfile << 3000 << std::endl;
+ 
+         for (const auto& [seed, algo] : algo_caches_) {
+           outfile << seed << " ";
+diff --git a/paddle/phi/kernels/funcs/cublaslt.h b/paddle/phi/kernels/funcs/cublaslt.h
+index f4edadd3ce..c664276bc7 100644
+--- a/paddle/phi/kernels/funcs/cublaslt.h
++++ b/paddle/phi/kernels/funcs/cublaslt.h
+@@ -40,19 +40,19 @@ class CublasLtHelper {
+   CublasLtHelper(int m, int k, int n, cublasLtHandle_t handle)
+       : handle_(handle), alpha_(1), beta_(0), m_(m), k_(k), n_(n) {
+     cublasStatus_t status;
+-#if CUBLAS_VER_MAJOR < 11
+-    cudaDataType_t cudaComputeType = CUDA_R_32I;
+-#else
++// #if CUBLAS_VER_MAJOR < 11
++//     cudaDataType_t cudaComputeType = CUDA_R_32I;
++// #else
+     cublasComputeType_t cudaComputeType = CUBLAS_COMPUTE_32I;
+-#endif
++// #endif
+ 
+     // matmul desc
+-#if CUBLAS_VER_MAJOR < 11
+-    status = dynload::cublasLtMatmulDescCreate(&matmul_desc_, cudaComputeType);
+-#else
++// #if CUBLAS_VER_MAJOR < 11
++//     status = dynload::cublasLtMatmulDescCreate(&matmul_desc_, cudaComputeType);
++// #else
+     status = dynload::cublasLtMatmulDescCreate(
+         &matmul_desc_, cudaComputeType, CUDA_R_32I);
+-#endif
++// #endif
+ 
+     PADDLE_ENFORCE_EQ(
+         status,
+diff --git a/paddle/phi/kernels/funcs/embedding_grad.h b/paddle/phi/kernels/funcs/embedding_grad.h
+index 1e278704ff..b4a78f0137 100644
+--- a/paddle/phi/kernels/funcs/embedding_grad.h
++++ b/paddle/phi/kernels/funcs/embedding_grad.h
+@@ -160,8 +160,8 @@ void LaunchEmbeddingGradDeterministicKernel(const GPUContext& dev_ctx,
+   constexpr int kWarpSize = 64;
+   constexpr int kBlockDimY = 16;
+ #else
+-  constexpr int kWarpSize = 32;
+-  constexpr int kBlockDimY = 32;
++  constexpr int kWarpSize = 64;
++  constexpr int kBlockDimY = 16;
+ #endif
+   dim3 threads(kWarpSize, kBlockDimY);
+   dim3 grids(static_cast<int>((D + kWarpSize - 1) / kWarpSize));
+diff --git a/paddle/phi/kernels/funcs/fast_ln_v2_utils.h b/paddle/phi/kernels/funcs/fast_ln_v2_utils.h
+index 6435688914..f81f5246af 100644
+--- a/paddle/phi/kernels/funcs/fast_ln_v2_utils.h
++++ b/paddle/phi/kernels/funcs/fast_ln_v2_utils.h
+@@ -296,12 +296,9 @@ struct InterCTASync {
+ 
+   inline __device__ void spin_wait_(int *barrier, int step, int expected) {
+ #if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 700)
+-    asm volatile("red.release.gpu.global.add.s32 [%0], %1;" ::"l"(barrier),
+-                 "r"(step));
+-    for (int found = -1; found != expected;) {
+-      asm volatile("ld.global.acquire.gpu.b32 %0, [%1];"
+-                   : "=r"(found)
+-                   : "l"(barrier));
++    atomicAdd(barrier, step);
++    volatile int* vbarrier = reinterpret_cast<volatile int*>(barrier);
++    while (vbarrier[0] != expected) {
+     }
+ #endif
+   }
+diff --git a/paddle/phi/kernels/funcs/fft.cu b/paddle/phi/kernels/funcs/fft.cu
+index 80527049b3..f89464fdbf 100644
+--- a/paddle/phi/kernels/funcs/fft.cu
++++ b/paddle/phi/kernels/funcs/fft.cu
+@@ -172,7 +172,7 @@ void exec_fft(const GPUContext& dev_ctx,
+   int64_t device_id = dev_ctx.GetPlace().GetDeviceId();
+   FFTConfig* config = nullptr;
+   std::unique_ptr<FFTConfig> config_ = nullptr;
+-  bool using_cache = use_cache(key.sizes_);
++  bool using_cache = false;//use_cache(key.sizes_);
+ 
+   if (using_cache) {
+     FFTConfigCache& plan_cache = get_fft_plan_cache(device_id);
+diff --git a/paddle/phi/kernels/funcs/layer_norm_impl.cu.h b/paddle/phi/kernels/funcs/layer_norm_impl.cu.h
+index 9416a36c45..67b56f66e3 100644
+--- a/paddle/phi/kernels/funcs/layer_norm_impl.cu.h
++++ b/paddle/phi/kernels/funcs/layer_norm_impl.cu.h
+@@ -36,11 +36,11 @@ template <typename T>
+ using LayerNormParamType = typename CudnnDataType<T>::BatchNormParamType;
+ 
+ inline static int GetDesiredBlockDim(int64_t block_dim) {
+-  const int kMaxBlockDim = 512;
++  const int kMaxBlockDim = 256;
+ #ifdef __HIPCC__
+   const int lwarpSize = 64;
+ #else
+-  const int lwarpSize = 32;
++  const int lwarpSize = 64;
+ #endif
+   return block_dim >= kMaxBlockDim ? kMaxBlockDim : lwarpSize;
+ }
+diff --git a/paddle/phi/kernels/funcs/math_cuda_utils.h b/paddle/phi/kernels/funcs/math_cuda_utils.h
+index dff1033db4..0098123818 100644
+--- a/paddle/phi/kernels/funcs/math_cuda_utils.h
++++ b/paddle/phi/kernels/funcs/math_cuda_utils.h
+@@ -175,12 +175,12 @@ struct KeyValuePair<half> {
+ #define WARP_SIZE_WIDTH_MASK 0x3f
+ typedef u_int64_t warp_mask_t;
+ #else
+-#define FINAL_MASK 0xffffffff
+-#define HALF_WARP 16
+-#define WARP_SIZE 32
+-#define WARP_SIZE_WIDTH 5
+-#define WARP_SIZE_WIDTH_MASK 0x1f
+-typedef unsigned warp_mask_t;
++#define FINAL_MASK 0xffffffffffffffffUL
++#define HALF_WARP 32
++#define WARP_SIZE 64
++#define WARP_SIZE_WIDTH 6
++#define WARP_SIZE_WIDTH_MASK 0x3f
++typedef u_int64_t warp_mask_t;
+ #endif
+ 
+ template <typename T>
+@@ -200,19 +200,13 @@ __inline__ __device__ T BlockReduceSum(T val, warp_mask_t mask) {
+   static __shared__ T shared[WARP_SIZE];
+   int lane = threadIdx.x & WARP_SIZE_WIDTH_MASK;
+   int wid = threadIdx.x >> WARP_SIZE_WIDTH;
+-
+   val = WarpReduceSum<T>(val, mask);
+-
+-  __syncthreads();
+   if (lane == 0) shared[wid] = val;
+-
+   __syncthreads();
+-
+   // align block_span to warpSize
+   int block_span = (blockDim.x + warpSize - 1) >> WARP_SIZE_WIDTH;
+   val = (lane < block_span) ? shared[lane] : static_cast<T>(0.0f);
+   val = WarpReduceSum<T>(val, mask);
+-
+   return val;
+ }
+ 
+diff --git a/paddle/phi/kernels/funcs/top_k_cuda_kernel.h b/paddle/phi/kernels/funcs/top_k_cuda_kernel.h
+index 368cb21c21..f0f99fbd2f 100644
+--- a/paddle/phi/kernels/funcs/top_k_cuda_kernel.h
++++ b/paddle/phi/kernels/funcs/top_k_cuda_kernel.h
+@@ -167,7 +167,7 @@ struct Bitfield<unsigned int> {
+                                                              int pos,
+                                                              int len) {
+     unsigned int ret;
+-#if defined(__HIPCC__)
++#if defined(PADDLE_WITH_CUDA)
+     ret = (val >> pos) & ((1u << len) - 1u);
+ #else
+     asm("bfe.u32 %0, %1, %2, %3;" : "=r"(ret) : "r"(val), "r"(pos), "r"(len));
+@@ -178,7 +178,7 @@ struct Bitfield<unsigned int> {
+   static __device__ __forceinline__ unsigned int setBitfield(
+       unsigned int val, unsigned int to_insert, int pos, int len) {
+     unsigned int ret;
+-#if defined(__HIPCC__)
++#if defined(PADDLE_WITH_CUDA)
+     unsigned int mask = ((1u << len) - 1u) << pos;
+     ret = (val & ~mask) | ((to_insert << pos) & mask);
+ #else
+@@ -196,7 +196,7 @@ struct Bitfield<uint64_t> {
+                                                          int pos,
+                                                          int len) {
+     uint64_t ret;
+-#if defined(__HIPCC__)
++#if defined(PADDLE_WITH_CUDA)
+     ret = (val >> pos) & ((1ULL << len) - 1ULL);
+ #else
+     asm("bfe.u64 %0, %1, %2, %3;" : "=l"(ret) : "l"(val), "r"(pos), "r"(len));
+@@ -209,7 +209,7 @@ struct Bitfield<uint64_t> {
+                                                          int pos,
+                                                          int len) {
+     uint64_t ret;
+-#if defined(__HIPCC__)
++#if defined(PADDLE_WITH_CUDA)
+     uint64_t mask = ((1ULL << len) - 1ULL) << pos;
+     ret = (val & ~mask) | ((to_insert << pos) & mask);
+ #else
+@@ -223,7 +223,7 @@ struct Bitfield<uint64_t> {
+ 
+ // --- getLaneId / getLaneMaskLe ---
+ __device__ __forceinline__ int getLaneId() {
+-#if defined(__HIPCC__)
++#if defined(PADDLE_WITH_CUDA)
+   return __lane_id();
+ #else
+   int laneId;
+@@ -233,7 +233,7 @@ __device__ __forceinline__ int getLaneId() {
+ }
+ 
+ __device__ __forceinline__ unsigned getLaneMaskLe() {
+-#if defined(__HIPCC__)
++#if defined(PADDLE_WITH_CUDA)
+   // HIP warp size is 64, construct mask for lanes <= current lane
+   return (getLaneId() == 63) ? 0xFFFFFFFFFFFFFFFFULL
+                              : (1ULL << (getLaneId() + 1)) - 1ULL;
+@@ -245,7 +245,7 @@ __device__ __forceinline__ unsigned getLaneMaskLe() {
+ }
+ 
+ __device__ __forceinline__ unsigned getLaneMaskLt() {
+-#if defined(__HIPCC__)
++#if defined(PADDLE_WITH_CUDA)
+   return (getLaneId() == 0) ? 0ULL : (1ULL << getLaneId()) - 1ULL;
+ #else
+   unsigned mask;
+diff --git a/paddle/phi/kernels/funcs/top_k_function_cuda.h b/paddle/phi/kernels/funcs/top_k_function_cuda.h
+index edada55e54..09b9c941b0 100644
+--- a/paddle/phi/kernels/funcs/top_k_function_cuda.h
++++ b/paddle/phi/kernels/funcs/top_k_function_cuda.h
+@@ -31,11 +31,11 @@ limitations under the License. */
+ #include "paddle/phi/kernels/funcs/eigen/eigen_function.h"
+ #include "paddle/phi/kernels/primitive/functor_primitives.h"
+ 
+-#define FINAL_MASK 0xffffffff
++#define FINAL_MASK 0xffffffffffffffffull
+ #ifdef PADDLE_WITH_HIP
+ #define WARP_SIZE 64
+ #else
+-#define WARP_SIZE 32
++#define WARP_SIZE 64
+ #endif
+ #define MAX_NUM_THREADS 1024
+ 
+@@ -214,21 +214,56 @@ __device__ __forceinline__ void AddTo(Pair<T> topk[],
+   for (int k = beam_size - 2; k >= 0; k--) {
+     if (largest) {
+       if (topk[k] < p) {
+-        topk[k + 1] = topk[k];
++        topk[k + 1].v = topk[k].v;
++        topk[k + 1].id = topk[k].id;
+       } else {
+-        topk[k + 1] = p;
++        topk[k + 1].v = p.v;
++        topk[k + 1].id = p.id;
+         return;
+       }
+     } else {
+       if (topk[k] > p) {
+-        topk[k + 1] = topk[k];
++        topk[k + 1].v = topk[k].v;
++        topk[k + 1].id = topk[k].id;
+       } else {
+-        topk[k + 1] = p;
++        topk[k + 1].v = p.v;
++        topk[k + 1].id = p.id;
+         return;
+       }
+     }
+   }
+-  topk[0] = p;
++  topk[0].v = p.v;
++  topk[0].id = p.id;
++}
++
++template <typename T>
++__device__ __forceinline__ void AddTo(Pair<T> topk[],
++                                      const Pair<T>& p,
++                                      int beam_size,
++                                      const bool& largest, const int offset) {
++  for (int k = beam_size - 2; k >= 0; k--) {
++    if (largest) {
++      if (topk[k + offset] < p) {
++        topk[k + 1 + offset].v = topk[k + offset].v;
++        topk[k + 1 + offset].id = topk[k + offset].id;
++      } else {
++        topk[k + 1 + offset].v = p.v;
++        topk[k + 1 + offset].id = p.id;
++        return;
++      }
++    } else {
++      if (topk[k + offset] > p) {
++        topk[k + 1 + offset].v = topk[k + offset].v;
++        topk[k + 1 + offset].id = topk[k + offset].id;
++      } else {
++        topk[k + 1 + offset].v = p.v;
++        topk[k + 1 + offset].id = p.id;
++        return;
++      }
++    }
++  }
++  topk[0 + offset].v = p.v;
++  topk[0 + offset].id = p.id;
+ }
+ 
+ template <typename T, int BlockSize>
+@@ -257,24 +292,24 @@ __device__ __forceinline__ void GetTopK(Pair<T> topk[],
+ template <typename T, int BlockSize>
+ __device__ __forceinline__ void GetTopK(Pair<T> topk[],
+                                         const T* src,
+-                                        int64_t idx,
+-                                        int64_t dim,
++                                        int idx,
++                                        int dim,
+                                         const Pair<T>& max,
+                                         int beam_size,
+-                                        const bool& largest) {
++                                        const bool& largest, const int offset) {
+   while (idx < dim) {
+     if (largest) {
+-      if (topk[beam_size - 1] < src[idx]) {
++      if (topk[beam_size - 1 + offset] < src[idx]) {
+         Pair<T> tmp(src[idx], idx);
+         if (tmp < max) {
+-          AddTo<T>(topk, tmp, beam_size, largest);
++          AddTo<T>(topk, tmp, beam_size, largest,offset);
+         }
+       }
+     } else {
+-      if (topk[beam_size - 1] > src[idx]) {
++      if (topk[beam_size - 1 + offset] > src[idx]) {
+         Pair<T> tmp(src[idx], idx);
+         if (tmp > max) {
+-          AddTo<T>(topk, tmp, beam_size, largest);
++          AddTo<T>(topk, tmp, beam_size, largest,offset);
+         }
+       }
+     }
+@@ -301,7 +336,9 @@ __device__ __forceinline__ void ThreadGetTopK(Pair<T> topk[],
+     } else {
+       for (int k = 0; k < MaxLength; k++) {
+         if (k < MaxLength - (*beam)) {
+-          topk[k] = topk[k + *beam];
++          topk[k].v = topk[k + *beam].v;
++          topk[k].id = topk[k + *beam].id;
++
+         } else {
+           if (largest) {
+             topk[k].set(-static_cast<T>(INFINITY), -1);
+@@ -311,8 +348,10 @@ __device__ __forceinline__ void ThreadGetTopK(Pair<T> topk[],
+         }
+       }
+       if (!(*is_empty)) {
++        const int offset =  MaxLength - *beam;
+         GetTopK<T, BlockSize>(
+-            topk + MaxLength - *beam, src, tid, dim, *max, length, largest);
++            topk, src, tid, dim, *max, length, largest, offset);
++            // topk + MaxLength - *beam, src, tid, dim, *max, length, largest);
+       }
+     }
+ 
+@@ -373,6 +412,8 @@ __device__ __forceinline__ void BlockReduce(Pair<T> shared_max[],
+       shared_max[wid] = input_now;
+     }
+     __syncthreads();
++    if(BlockSize > WARP_SIZE)
++    {
+     if (largest) {
+       input_now = (tid < BlockSize / WARP_SIZE)
+                       ? shared_max[lane]
+@@ -387,27 +428,32 @@ __device__ __forceinline__ void BlockReduce(Pair<T> shared_max[],
+       if (lane == 0) shared_max[0] = input_now;
+     }
+     __syncthreads();
+-
++    }
+     if (tid == 0) {
+       **topVal = input_now.v;
+       **topIds = input_now.id;
+       (*topVal)++;
+       (*topIds)++;
+     }
++    if (--(*k) == 0) break;
+     int tid_max = shared_max[0].id % BlockSize;
+     if (tid == tid_max) {
+       (*beam)++;
+       if (*beam < MaxLength) {
+-        topk[0] = topk[*beam];
++        topk[0].v = topk[*beam].v;
++        topk[0].id = topk[*beam].id;
+       }
+     }
+-    if (--(*k) == 0) break;
++    // if (--(*k) == 0) break;
++    unsigned long long mask = 0ull;
+ 
+-    unsigned mask = 0u;
++    // unsigned mask = 0u;
+     CREATE_SHFL_MASK(mask, true);
+     if (tid_max / WARP_SIZE == wid) {
+-      if (phi::backends::gpu::CudaShuffleSync(
+-              mask, *beam, tid_max % WARP_SIZE, WARP_SIZE) == MaxLength)
++      // if (phi::backends::gpu::CudaShuffleSync(
++      //         mask, *beam, tid_max % WARP_SIZE, WARP_SIZE) == MaxLength)
++    if (phi::backends::gpu::CudaShuffleSync(
++                 mask, *beam, tid_max % WARP_SIZE, WARP_SIZE) == MaxLength)
+         break;
+     }
+   }
+@@ -496,16 +542,17 @@ struct Bitfield<unsigned int> {
+                                                              int pos,
+                                                              int len) {
+     unsigned int ret;
+-    asm("bfe.u32 %0, %1, %2, %3;" : "=r"(ret) : "r"(val), "r"(pos), "r"(len));
++  ret = (static_cast<unsigned int>(val) << (32 - pos - len)) >> (32 - len);
++
++
+     return ret;
+   }
+ 
+   static __device__ __forceinline__ unsigned int SetBitfield(
+       unsigned int val, unsigned int to_insert, int pos, int len) {
+     unsigned int ret;
+-    asm("bfi.b32 %0, %1, %2, %3, %4;"
+-        : "=r"(ret)
+-        : "r"(to_insert), "r"(val), "r"(pos), "r"(len));
++
++    ret = (static_cast<unsigned int>(val) << (32 - pos - len)) >> (32 - len);
+     return ret;
+   }
+ };
+@@ -516,7 +563,9 @@ struct Bitfield<uint64_t> {
+                                                          int pos,
+                                                          int len) {
+     uint64_t ret;
+-    asm("bfe.u64 %0, %1, %2, %3;" : "=l"(ret) : "l"(val), "r"(pos), "r"(len));
++
++
++    ret = (static_cast<uint64_t>(val) << (64 - pos - len)) >> (64 - len);
+     return ret;
+   }
+ 
+@@ -525,9 +574,9 @@ struct Bitfield<uint64_t> {
+                                                          int pos,
+                                                          int len) {
+     uint64_t ret;
+-    asm("bfi.b64 %0, %1, %2, %3, %4;"
+-        : "=l"(ret)
+-        : "l"(to_insert), "l"(val), "r"(pos), "r"(len));
++
++  ret = (static_cast<uint64_t>(val) << (64 - pos - len)) >> (64 - len);
++
+     return ret;
+   }
+ };
+@@ -645,14 +694,20 @@ struct RadixTypeConfig<phi::bfloat16> {
+ /*---------------------------Helper Functions------------------*/
+ __device__ __forceinline__ int GetLaneId() {
+   int lane_id;
+-  asm("mov.s32 %0, %%laneid;" : "=r"(lane_id));
+-  return lane_id;
++
++// // >>>> PTX2CPP Success <<<<
++// {
++// (lane_id)=(threadIdx.x&(warpSize-1));
++// }
++  return ::__lane_id();
++  // return lane_id;
+ }
+ 
+ __device__ __forceinline__ unsigned GetLaneMaskLe() {
+   unsigned mask;
+-  asm("mov.u32 %0, %%lanemask_le;" : "=r"(mask));
+-  return mask;
++
++  return ((uint64_t(1) << ::__lane_id()) << 1) - 1;
++  // return mask;
+ }
+ 
+ template <typename T, bool KillDependency, class Function>
+@@ -902,7 +957,8 @@ __global__ void GatherKthValue(const T* input,
+ 
+   // 1. Find the k-th value
+   T kth_value = static_cast<T>(0);
+-  RadixSearch<T, RadixTypeConfig<T>::RadixType, IndexType, false>(
++  // RadixSearch<T, RadixTypeConfig<T>::RadixType, IndexType, false>(
++  RadixSearch<T, typename RadixTypeConfig<T>::RadixType, IndexType, false>(
+       cur_input, k, num_cols, shared_mem, &kth_value);
+ 
+   __shared__ int64_t block_min_idx;
+@@ -1335,3 +1391,4 @@ bool SortTopk(const GPUContext& dev_ctx,
+ }
+ }  // namespace funcs
+ }  // namespace phi
++//
+diff --git a/paddle/phi/kernels/fusion/gpu/fused_layernorm_residual_dropout_bias.h b/paddle/phi/kernels/fusion/gpu/fused_layernorm_residual_dropout_bias.h
+index 719266ca58..90987113ce 100644
+--- a/paddle/phi/kernels/fusion/gpu/fused_layernorm_residual_dropout_bias.h
++++ b/paddle/phi/kernels/fusion/gpu/fused_layernorm_residual_dropout_bias.h
+@@ -639,9 +639,6 @@ __global__ __launch_bounds__(THREADS_PER_CTA) void fused_fast_ln_fwd_kernel(
+         RandVec<VecSize>(&state, rand);
+ #pragma unroll
+         for (int jt = 0; jt < VecSize; jt++) {
+-#ifndef PADDLE_WITH_HIP
+-#pragma unroll
+-#endif
+           mask_vec[it][jt] = static_cast<MaskType>(rand[jt] >= dropout_prob);
+         }
+       }
+diff --git a/paddle/phi/kernels/fusion/gpu/masked_multihead_attention_kernel.cu b/paddle/phi/kernels/fusion/gpu/masked_multihead_attention_kernel.cu
+index d7e4763a6e..2692dd4212 100644
+--- a/paddle/phi/kernels/fusion/gpu/masked_multihead_attention_kernel.cu
++++ b/paddle/phi/kernels/fusion/gpu/masked_multihead_attention_kernel.cu
+@@ -16,7 +16,7 @@
+ #include "paddle/common/enforce.h"
+ #include "paddle/phi/core/kernel_registry.h"
+ #include "paddle/phi/kernels/funcs/aligned_vector.h"
+-#include "paddle/phi/kernels/fusion/gpu/mmha_util.cu.h"
++#include "kernels/custom_kernel/mmha_util.cu.h"
+ 
+ namespace phi {
+ namespace fusion {
+diff --git a/paddle/phi/kernels/fusion/gpu/qkv_unpack_mha_kernel.cu b/paddle/phi/kernels/fusion/gpu/qkv_unpack_mha_kernel.cu
+index 501b8db661..e407fe31bf 100644
+--- a/paddle/phi/kernels/fusion/gpu/qkv_unpack_mha_kernel.cu
++++ b/paddle/phi/kernels/fusion/gpu/qkv_unpack_mha_kernel.cu
+@@ -16,7 +16,7 @@
+ #include "paddle/common/enforce.h"
+ #include "paddle/phi/core/kernel_registry.h"
+ #include "paddle/phi/kernels/funcs/aligned_vector.h"
+-#include "paddle/phi/kernels/fusion/gpu/mmha_util.cu.h"
++#include "kernels/custom_kernel/mmha_util.cu.h"
+ 
+ namespace phi {
+ namespace fusion {
+diff --git a/paddle/phi/kernels/gpu/gelu_funcs.h b/paddle/phi/kernels/gpu/gelu_funcs.h
+index bd3e6e9f5a..20a2bfe13a 100644
+--- a/paddle/phi/kernels/gpu/gelu_funcs.h
++++ b/paddle/phi/kernels/gpu/gelu_funcs.h
+@@ -30,13 +30,13 @@ namespace phi {
+ #if defined(__NVCC__) || defined(__HIPCC__)
+ template <bool FastMode>
+ static __device__ __forceinline__ float FP32FastTanh(float x) {
+-#if __CUDA_ARCH__ >= 750 && CUDA_VERSION >= 11000
+-  if (FastMode) {
+-    float y;
+-    asm("tanh.approx.f32 %0,%1; \n\t" : "=f"(y) : "f"(x));
+-    return y;
+-  }
+-#endif
++// #if __CUDA_ARCH__ >= 750 && CUDA_VERSION >= 11000
++//   if (FastMode) {
++//     float y;
++//     asm("tanh.approx.f32 %0,%1; \n\t" : "=f"(y) : "f"(x));
++//     return y;
++//   }
++// #endif
+   return tanhf(x);
+ }
+ 
+diff --git a/paddle/phi/kernels/gpu/lstsq_kernel.cu b/paddle/phi/kernels/gpu/lstsq_kernel.cu
+index ecc15efa2f..6571528449 100644
+--- a/paddle/phi/kernels/gpu/lstsq_kernel.cu
++++ b/paddle/phi/kernels/gpu/lstsq_kernel.cu
+@@ -22,7 +22,7 @@
+ #include "paddle/phi/core/kernel_registry.h"
+ #include "paddle/phi/kernels/full_kernel.h"
+ #include "paddle/phi/kernels/funcs/slice.h"
+-#include "paddle/phi/kernels/impl/lstsq_kernel_impl.h"
++#include "kernels/impl/lstsq_kernel_impl.h"
+ #include "paddle/phi/kernels/impl/qr_kernel_impl.h"
+ #include "paddle/phi/kernels/impl/tril_triu_kernel_impl.h"
+ #include "paddle/phi/kernels/lstsq_kernel.h"
+diff --git a/paddle/phi/kernels/gpu/multiclass_nms3_kernel.cu b/paddle/phi/kernels/gpu/multiclass_nms3_kernel.cu
+index 0533081afd..1b4dd984fb 100644
+--- a/paddle/phi/kernels/gpu/multiclass_nms3_kernel.cu
++++ b/paddle/phi/kernels/gpu/multiclass_nms3_kernel.cu
+@@ -307,11 +307,11 @@ void SortScoresPerClassGPU(gpuStream_t stream,
+       begin_bit,
+       end_bit,
+       stream);
+-#ifdef PADDLE_WITH_HIP
+-  PADDLE_ENFORCE_GPU_SUCCESS(hipGetLastError());
+-#else
+-  PADDLE_ENFORCE_GPU_SUCCESS(cudaGetLastError());
+-#endif
++// #ifdef PADDLE_WITH_HIP
++//   PADDLE_ENFORCE_GPU_SUCCESS(hipGetLastError());
++// #else
++//   PADDLE_ENFORCE_GPU_SUCCESS(cudaGetLastError());
++// #endif
+ }
+ 
+ /* ===========
+@@ -616,11 +616,11 @@ void AllClassNMSGPU(gpuStream_t stream,
+       score_shift,
+       caffe_semantics);
+ 
+-#ifdef PADDLE_WITH_HIP
+-  PADDLE_ENFORCE_GPU_SUCCESS(hipGetLastError());
+-#else
+-  PADDLE_ENFORCE_GPU_SUCCESS(cudaGetLastError());
+-#endif
++// #ifdef PADDLE_WITH_HIP
++//   PADDLE_ENFORCE_GPU_SUCCESS(hipGetLastError());
++// #else
++//   PADDLE_ENFORCE_GPU_SUCCESS(cudaGetLastError());
++// #endif
+ }
+ 
+ /* ==================
+@@ -774,11 +774,11 @@ void GatherNMSOutputsGPU(gpuStream_t stream,
+                               reinterpret_cast<int*>(nmsed_valid_mask),
+                               clip_boxes,
+                               T_SCORE(score_shift));
+-#ifdef PADDLE_WITH_HIP
+-  PADDLE_ENFORCE_GPU_SUCCESS(hipGetLastError());
+-#else
+-  PADDLE_ENFORCE_GPU_SUCCESS(cudaGetLastError());
+-#endif
++// #ifdef PADDLE_WITH_HIP
++//   PADDLE_ENFORCE_GPU_SUCCESS(hipGetLastError());
++// #else
++//   PADDLE_ENFORCE_GPU_SUCCESS(cudaGetLastError());
++// #endif
+ }
+ 
+ template <typename T_SCORE>
+@@ -823,11 +823,11 @@ void SortScoresPerImageGPU(gpuStream_t stream,
+       begin_bit,
+       end_bit,
+       stream);
+-#ifdef PADDLE_WITH_HIP
+-  PADDLE_ENFORCE_GPU_SUCCESS(hipGetLastError());
+-#else
+-  PADDLE_ENFORCE_GPU_SUCCESS(cudaGetLastError());
+-#endif
++// #ifdef PADDLE_WITH_HIP
++//   PADDLE_ENFORCE_GPU_SUCCESS(hipGetLastError());
++// #else
++//   PADDLE_ENFORCE_GPU_SUCCESS(cudaGetLastError());
++// #endif
+ }
+ 
+ template <typename T>
+diff --git a/paddle/phi/kernels/gpudnn/softmax_gpudnn.h b/paddle/phi/kernels/gpudnn/softmax_gpudnn.h
+index 9e47f202eb..742105234f 100644
+--- a/paddle/phi/kernels/gpudnn/softmax_gpudnn.h
++++ b/paddle/phi/kernels/gpudnn/softmax_gpudnn.h
+@@ -112,7 +112,7 @@ __device__ __forceinline__ void WarpReduceSum(T* sum) {
+ #pragma unroll
+     for (int i = 0; i < BatchSize; ++i) {
+       T sum_val =
+-          phi::backends::gpu::CudaShuffleXorSync(0xFFFFFFFF, sum[i], offset);
++          phi::backends::gpu::CudaShuffleXorSync(0xFFFFFFFFFFFFFFFFULL, sum[i], offset);
+       sum[i] = sum[i] + sum_val;
+     }
+   }
+@@ -125,7 +125,7 @@ __device__ __forceinline__ void WarpReduceMax(T* sum) {
+ #pragma unroll
+     for (int i = 0; i < BatchSize; ++i) {
+       T max_val =
+-          phi::backends::gpu::CudaShuffleXorSync(0xFFFFFFFF, sum[i], offset);
++          phi::backends::gpu::CudaShuffleXorSync(0xFFFFFFFFFFFFFFFFULL, sum[i], offset);
+       sum[i] = max(sum[i], max_val);
+     }
+   }
+@@ -2818,27 +2818,7 @@ void SoftmaxForwardCUDAKernelDriverImpl(const GPUContext& dev_ctx,
+       using T4 = typename VecT4<T>::Type;
+       using T2 = typename VecT2<T>::Type;
+ 
+-      if (dim % 4 == 0) {
+-        SwitchWarpSoftmaxForward<T, T4, IndexType, LogMode>(blocks,
+-                                                            threads,
+-                                                            dev_ctx,
+-                                                            out_data,
+-                                                            x.data<T>(),
+-                                                            N,
+-                                                            dim,
+-                                                            dim,
+-                                                            dim_log2);
+-      } else if (dim % 2 == 0) {
+-        SwitchWarpSoftmaxForward<T, T2, IndexType, LogMode>(blocks,
+-                                                            threads,
+-                                                            dev_ctx,
+-                                                            out_data,
+-                                                            x.data<T>(),
+-                                                            N,
+-                                                            dim,
+-                                                            dim,
+-                                                            dim_log2);
+-      } else {
++      if (std::is_same<T, float>::value) {
+         SwitchWarpSoftmaxForward<T, T, IndexType, LogMode>(blocks,
+                                                            threads,
+                                                            dev_ctx,
+@@ -2848,14 +2828,41 @@ void SoftmaxForwardCUDAKernelDriverImpl(const GPUContext& dev_ctx,
+                                                            dim,
+                                                            dim,
+                                                            dim_log2);
+-      }
+-    } else {
+-      if (dim >= MATRIX_SOFTMAX_THRESHOLD) {
+-        LaunchKeMatrixSoftmaxForwardKernel<T, IndexType, LogMode>(
+-            dev_ctx, out_data, x.data<T>(), N, dim);
+       } else {
+-        LaunchSoftmaxForwardCudnnKernel<T>(dev_ctx, x, axis, LogMode, out);
++        if (dim % 4 == 0) {
++          SwitchWarpSoftmaxForward<T, T4, IndexType, LogMode>(blocks,
++                                                              threads,
++                                                              dev_ctx,
++                                                              out_data,
++                                                              x.data<T>(),
++                                                              N,
++                                                              dim,
++                                                              dim,
++                                                              dim_log2);
++        } else if (dim % 2 == 0) {
++          SwitchWarpSoftmaxForward<T, T2, IndexType, LogMode>(blocks,
++                                                              threads,
++                                                              dev_ctx,
++                                                              out_data,
++                                                              x.data<T>(),
++                                                              N,
++                                                              dim,
++                                                              dim,
++                                                              dim_log2);
++        } else {
++          SwitchWarpSoftmaxForward<T, T, IndexType, LogMode>(blocks,
++                                                             threads,
++                                                             dev_ctx,
++                                                             out_data,
++                                                             x.data<T>(),
++                                                             N,
++                                                             dim,
++                                                             dim,
++                                                             dim_log2);
++        }
+       }
++    } else {
++      LaunchSoftmaxForwardCudnnKernel<T>(dev_ctx, x, axis, LogMode, out);
+     }
+   } else {
+     LaunchNormalSoftmaxForward<T, IndexType, LogMode>(
+diff --git a/python/setup.py.in b/python/setup.py.in
+index 151cf05523..055fe12d62 100644
+--- a/python/setup.py.in
++++ b/python/setup.py.in
+@@ -2127,9 +2127,18 @@ if os.getenv("SKIP_STUB_GEN", '').lower() not in [
+ packages, package_data = extend_type_hints_package_data(packages, package_data, '${PADDLE_BINARY_DIR}')
+ 
+ 
++# maca ai version
++maca_ai_version = os.getenv('MACA_AI_VERSION')
++if not maca_ai_version:
++    maca_ai_version = "0.0.0"
++
++_paddle_version = '${PADDLE_VERSION}'
++_maca_sep = '.' if '+' in _paddle_version else '+'
++
++
+ with redirect_stdout():
+     setup(name='${PACKAGE_NAME}',
+-        version='${PADDLE_VERSION}',
++        version=_paddle_version + _maca_sep + "maca" + maca_ai_version,
+         description='Parallel Distributed Deep Learning',
+         long_description=long_description,
+         long_description_content_type="text/markdown",

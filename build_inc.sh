@@ -24,8 +24,6 @@ set -o pipefail
 # symbols, dropped functions). Disable it so every TU is compiled for real.
 export CCACHE_DISABLE=1
 
-pip uninstall paddlepaddle-metax -y || echo "No existing paddlepaddle-metax installation found, skipping uninstallation."
-
 # bash clean_paddle.sh || { echo "Error: Failed to clean paddle!"; exit 1; }
 
 
@@ -129,6 +127,6 @@ fi
 
 echo "-------------------------------------------------------------------"
 
-pip install python/dist/paddlepaddle_metax-*.whl --force-reinstall
+python -m pip install python/dist/paddlepaddle_metax-*.whl --no-deps --force-reinstall
 
 echo "-------------------------------------------------------------------"

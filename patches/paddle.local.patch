@@ -312,18 +312,6 @@ index 8d445b39ae..2abd80ca7d 100755
    if(CUDA_VERSION GREATER_EQUAL 11.6)
      op_library(fused_gemm_epilogue_op)
    endif()
-diff --git a/paddle/phi/backends/context_pool.cc b/paddle/phi/backends/context_pool.cc
-index c6e86c75bb..aa50b67ded 100644
---- a/paddle/phi/backends/context_pool.cc
-+++ b/paddle/phi/backends/context_pool.cc
-@@ -21,6 +21,7 @@ limitations under the License. */
- #include "paddle/phi/core/enforce.h"
- 
- COMMON_DECLARE_bool(use_default_stream);
-+COMMON_DECLARE_bool(cublas_allow_tf32);
- 
- namespace phi {
- 
 diff --git a/paddle/phi/backends/dynload/dynamic_loader.cc b/paddle/phi/backends/dynload/dynamic_loader.cc
 index 9b053506d6..d5256ffc5b 100644
 --- a/paddle/phi/backends/dynload/dynamic_loader.cc

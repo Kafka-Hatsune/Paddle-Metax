@@ -40,6 +40,7 @@ namespace metax {
 static const char* kMacaRuntimeSource = R"MACA_SOURCE(
 #pragma once
 #include <cooperative_groups.h>
+#include <cuda_bf16.h>
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
 
@@ -57,8 +58,9 @@ typedef int int32_t;
 typedef long long int64_t;
 #endif
 
-// Compatible with __half references in CINN-generated code
+// Scalar type names emitted by CINN.
 typedef __half float16;
+typedef __nv_bfloat16 bfloat16;
 
 #define CINN_UINT8_MIN 0
 #define CINN_UINT8_MAX 255

@@ -128,6 +128,9 @@ fi
 
 echo "-------------------------------------------------------------------"
 
+if [[ "${WITH_CINN}" == ON ]]; then
+  python "${SCRIPT_DIR}/tools/check_cinn_wheel.py" python/dist/paddlepaddle_metax-*.whl
+fi
 python -m pip install python/dist/paddlepaddle_metax-*.whl --no-deps --force-reinstall
 
 echo "-------------------------------------------------------------------"

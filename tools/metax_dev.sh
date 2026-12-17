@@ -220,6 +220,9 @@ cmd_rebuild() {
     python3 setup.py bdist_wheel
 
   echo ">>> Installing wheel ..."
+  if [[ "${with_cinn}" == ON ]]; then
+    python "${SCRIPT_DIR}/check_cinn_wheel.py" dist/paddlepaddle_metax-*.whl
+  fi
   python -m pip install dist/paddlepaddle_metax-*.whl --no-deps --force-reinstall
 
   echo ">>> Verifying installation ..."

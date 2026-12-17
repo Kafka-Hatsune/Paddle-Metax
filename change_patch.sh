@@ -17,6 +17,9 @@
 
 set -e
 
+patches=(../patches/paddle.local.patch ../patches/cinn-cooperative-launch.patch)
+git -C Paddle apply --check "${patches[@]}"
+
 cd patches
 
 echo ">>> Unzipping Eigen_3.4.0_paddle.zip..."
@@ -46,11 +49,8 @@ cp patches/warpctc.patch Paddle/third_party/warpctc/
 
 cd Paddle/
 
-echo ">>> Applying main patch: paddle.patch..."
-if ! git apply --verbose ../patches/paddle.patch; then
-  echo ">>> ERROR: Failed to apply paddle.patch"
-  exit 1
-fi
+echo ">>> Applying MetaX and CINN patches..."
+git apply --verbose "${patches[@]}"
 
 # echo ">>> Applying fix patch: patch_nullptr.patch..."
 # if ! git apply --verbose ../patches/patch_nullptr.patch; then

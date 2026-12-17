@@ -80,6 +80,8 @@ PADDLE_CMAKE_ARGS=(
   "-DWITH_GPU=OFF"
   "-DWITH_CINN=${WITH_CINN}"
   "-DWITH_DISTRIBUTE=ON"
+  # Dependencies were prepared before the overlay replaced Eigen.
+  "-DWITH_SETUP_INSTALL=ON"
   "-DWITH_CUSTOM_DEVICE_SUB_BUILD=ON"
   "-DCUSTOM_DEVICE_SOURCE_DIR=${METAX_SOURCE_DIR}"
 )
@@ -113,8 +115,7 @@ PADDLE_CMAKE_ARGS+=("-DCUSTOM_DEVICE_CMAKE_ARGS=${CUSTOM_DEVICE_CMAKE_ARGS_STR}"
 cd Paddle/build || { echo "Error: Failed to enter Paddle/build directory!"; exit 1; }
 
 
-# 在数组展开后追加 -DCMAKE_BUILD_TYPE=Debug
-cmake_maca "${PADDLE_CMAKE_ARGS[@]}" -DCMAKE_BUILD_TYPE=Debug "${PADDLE_SOURCE_DIR}" 2>&1 | tee cmake_config.log \
+cmake_maca "${PADDLE_CMAKE_ARGS[@]}" -DCMAKE_BUILD_TYPE="${CMAKE_BUILD_TYPE:-Release}" "${PADDLE_SOURCE_DIR}" 2>&1 | tee cmake_config.log \
   || { echo "Error: CMake configuration failed! Check cmake_config.log for details."; exit 1; }
 
 # 推荐传入的BUILD_JOBS不要太大, 128核 48G内存 j6

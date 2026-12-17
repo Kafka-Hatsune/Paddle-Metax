@@ -9,11 +9,13 @@ English | [简体中文](./README_cn.md)
 ```bash
 # 请联系沐曦客户支持 (https://sw-download.metax-tech.com) 获取 SDK 镜像
 
-# 克隆 PaddleCustomDevice 源代码
-git clone https://github.com/PaddlePaddle/Paddle-Metax.git
+# 克隆此 fork，使用仓库指定的 Paddle 提交
+git clone https://github.com/Kafka-Hatsune/Paddle-Metax.git
+cd Paddle-Metax
 
 # 拉取paddle依赖和三方库
 git submodule sync --recursive && git submodule update --init --recursive
+bash change_patch.sh
 
 # 编译和安装
 bash build_inc.sh

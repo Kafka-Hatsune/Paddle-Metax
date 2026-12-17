@@ -9,11 +9,13 @@ Please refer to the following steps to compile, install and verify paddlepaddle_
 ```bash
 # Please contact Metax customer support (https://sw-download.metax-tech.com) to obtain the SDK image
 
-# Clone PaddleCustomDevice source code
-git clone https://github.com/PaddlePaddle/Paddle-Metax.git
+# Clone this fork and use its pinned Paddle revision
+git clone https://github.com/Kafka-Hatsune/Paddle-Metax.git
+cd Paddle-Metax
 
 # Pull Paddle dependencies and third-party libraries
 git submodule sync --recursive && git submodule update --init --recursive
+bash change_patch.sh
 
 # Install
 bash build_inc.sh

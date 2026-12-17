@@ -1264,26 +1264,27 @@ index 9e47f202eb..742105234f 100644
    } else {
      LaunchNormalSoftmaxForward<T, IndexType, LogMode>(
 diff --git a/python/setup.py.in b/python/setup.py.in
-index 151cf05523..055fe12d62 100644
+index 151cf05523..142221e0fe 100644
 --- a/python/setup.py.in
 +++ b/python/setup.py.in
-@@ -2127,9 +2127,18 @@ if os.getenv("SKIP_STUB_GEN", '').lower() not in [
- packages, package_data = extend_type_hints_package_data(packages, package_data, '${PADDLE_BINARY_DIR}')
- 
- 
-+# maca ai version
-+maca_ai_version = os.getenv('MACA_AI_VERSION')
-+if not maca_ai_version:
-+    maca_ai_version = "0.0.0"
-+
-+_paddle_version = '${PADDLE_VERSION}'
-+_maca_sep = '.' if '+' in _paddle_version else '+'
-+
-+
+@@ -219,7 +219,10 @@
+         return None
+
+ def get_paddle_version() -> str:
+-    return '@PADDLE_VERSION@'
++    version = '@PADDLE_VERSION@'
++    maca_version = os.getenv('MACA_AI_VERSION') or '0.0.0'
++    separator = '.' if '+' in version else '+'
++    return f'{version}{separator}maca{maca_version}'
+
+ def write_version_py(filename='paddle/version/__init__.py'):
+     cnt = '''# THIS FILE IS GENERATED FROM PADDLEPADDLE SETUP.PY
+@@ -2129,7 +2132,7 @@
+
  with redirect_stdout():
      setup(name='${PACKAGE_NAME}',
 -        version='${PADDLE_VERSION}',
-+        version=_paddle_version + _maca_sep + "maca" + maca_ai_version,
++        version=get_paddle_version(),
          description='Parallel Distributed Deep Learning',
          long_description=long_description,
          long_description_content_type="text/markdown",

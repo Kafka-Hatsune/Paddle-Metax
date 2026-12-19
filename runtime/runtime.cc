@@ -842,6 +842,23 @@ C_Status RecordEvent(const C_Device device, C_Stream stream, C_Event event) {
   return C_SUCCESS;
 }
 
+C_Status QueryEvent(const C_Device device, C_Event event) {
+  if (device == NULL || event == NULL) {
+    return C_ERROR;
+  }
+  if (cudaSetDevice(device->id) != cudaSuccess) {
+    return C_ERROR;
+  }
+
+  // The stream-safe allocator polls events before recycling allocations.
+  // Let it keep unfinished work pending without blocking the host.
+  const auto status = cudaEventQuery(cudaEvent_t(event));
+  if (status == cudaSuccess) {
+    return C_SUCCESS;
+  }
+  return status == cudaErrorNotReady ? C_FAILED : C_ERROR;
+}
+
 C_Status DestroyEvent(const C_Device device, C_Event event) {
   if (device == NULL || event == NULL) {
     return C_ERROR;
@@ -1580,6 +1597,7 @@ void InitPlugin(CustomRuntimeParams *params) {
   params->interface->create_event = CreateEvent;
   params->interface->destroy_event = DestroyEvent;
   params->interface->record_event = RecordEvent;
+  params->interface->query_event = QueryEvent;
 
   params->interface->synchronize_device = SyncDevice;
   params->interface->synchronize_stream = SyncStream;

@@ -16,10 +16,12 @@
 #include "paddle/phi/kernels/impl/pool_grad_kernel_impl.h"
 #include "paddle/phi/kernels/pool_grad_kernel.h"
 
+#include "deterministic_grad.h"
+
 PD_CUSTOM_KERNEL_REGISTER(pool2d_grad,
                           metax_gpu,
                           ALL_LAYOUT,
-                          phi::Pool2dGradKernel,
+                          phi::metax_grad::PoolGrad,
                           float,
                           double,
                           phi::dtype::float16,

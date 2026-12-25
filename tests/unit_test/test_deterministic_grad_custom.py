@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""FP32 deterministic nearest interpolation gradients on MetaX."""
+"""FP32 deterministic interpolation and max-pool gradients on MetaX."""
 
 import hashlib
 import unittest
@@ -51,6 +51,31 @@ def nearest(rng, shape, sy, sx):
     )
 
 
+def pool(rng, shape, k, s, p, ties):
+    n, c, h, w = shape
+    x = rng.standard_normal(shape).astype("float32")
+    if ties:
+        x = np.round(x).astype("float32")
+    a = np.pad(x, ((0, 0), (0, 0), (p, p), (p, p)), constant_values=-np.inf)
+    win = np.lib.stride_tricks.sliding_window_view(a, (k, k), axis=(-2, -1))[
+        :, :, ::s, ::s
+    ]
+    win = win.reshape(*win.shape[:-2], -1)
+    idx = win.argmax(axis=-1)
+    y = np.max(win, axis=-1)
+    dy = rng.standard_normal(y.shape).astype("float32")
+    r, c2, oy, ox = np.indices(y.shape)
+    index = (
+        ((r * c + c2) * h + oy * s + idx // k - p) * w + ox * s + idx % k - p
+    ).ravel()
+    ref = np.zeros_like(x)
+    np.add.at(ref.ravel(), index, dy.ravel())
+    wide = np.bincount(index, dy.ravel(), minlength=x.size).reshape(x.shape)
+    bound = np.bincount(index, abs(dy.ravel()), minlength=x.size).reshape(x.shape)
+    terms = int(np.bincount(index).max())
+    return x, y, dy, ref, wide, bound, terms, lambda a: F.max_pool2d(a, k, s, p)
+
+
 def cases():
     rng = np.random.default_rng(20261223)
     for i, (shape, sy, sx) in enumerate(
@@ -64,6 +89,12 @@ def cases():
         ]
     ):
         yield "nearest-" + str(i), nearest(rng, shape, sy, sx)
+    for k in (5, 9, 13):
+        yield "SPP-" + str(k), pool(rng, (2, 12, 21, 21), k, 1, k // 2, False)
+        yield "ties-" + str(k), pool(rng, (2, 5, 15, 15), k, 1, k // 2, True)
+    yield "stem", pool(rng, (2, 16, 129, 157), 3, 2, 1, False)
+    yield "stem-ties", pool(rng, (2, 9, 48, 47), 3, 2, 1, True)
+    yield "nonoverlap", pool(rng, (3, 4, 13, 16), 2, 2, 0, True)
 
 
 def assess(entry, detail):

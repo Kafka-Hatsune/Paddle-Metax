@@ -16,6 +16,8 @@
 #include "paddle/phi/kernels/gpu/interpolate_grad_kernel.cu"  //NOLINT
 #include "paddle/phi/kernels/interpolate_grad_kernel.h"
 
+#include "deterministic_grad.h"
+
 PD_CUSTOM_KERNEL_REGISTER(interp_antialias_grad,
                           metax_gpu,
                           ALL_LAYOUT,
@@ -55,7 +57,7 @@ PD_CUSTOM_KERNEL_REGISTER(legacy_bilinear_interp_grad,
 PD_CUSTOM_KERNEL_REGISTER(nearest_interp_grad,
                           metax_gpu,
                           ALL_LAYOUT,
-                          phi::NearestInterpGradKernel,
+                          phi::metax_grad::NearestGrad,
                           float,
                           double,
                           phi::dtype::float16,
